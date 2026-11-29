@@ -194,7 +194,14 @@ class JobManager:
                         if response.get("preprocessing_output"):
                             break 
                     except Exception as e:
-                        pass 
+                        # Do not hide the failure: without this log the retry
+                        # loop reports only "Agent can not preprocess the job",
+                        # which says nothing about the actual error.
+                        logger.warning(
+                            "Preprocessing agent attempt for job %s failed: "
+                            "%s: %s",
+                            req.job_uuid, type(e).__name__, e,
+                            exc_info=True)
                 else:
                     raise RuntimeError(f"Agent can not preprocess the job {req}.")
 
@@ -620,6 +627,9 @@ class JobManager:
                     break
             except Exception as e:
                 last_error = e
+                logger.warning(
+                    "Checking agent attempt for job %s failed: %s: %s",
+                    record.job_uuid, type(e).__name__, e, exc_info=True)
 
         checking_output = (response or {}).get("checking_output", None)
         if not isinstance(checking_output, dict) or (
@@ -632,13 +642,11 @@ class JobManager:
 
         # 成功或输入文件错误则直接返回
         if checking_output.get("job_result_status") == "Success":
-            return "success", ""
+            return "success", checking_output.get("message", "")
         if checking_output.get("job_result_status") == "InputError":
-            return "error", (checking_output.get("message")
-                             or "Input file error.")
-
-        return "retry", (checking_output.get("message")
-                         or "Job did not finish successfully.")
+            return "error", checking_output.get("message", "Input file error.")
+    
+        return "retry", checking_output.get("message", "Job did not finish successfully.")
 
     @staticmethod
     def _missing_artifacts(record: JobRecord) -> list[str]:

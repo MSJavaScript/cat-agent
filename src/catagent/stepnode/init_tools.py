@@ -16,7 +16,8 @@ from catagent.tools.neb.reaction_system import ReactionSystemToolSets
 from catagent.tools.other.util_tools import execute_shell, edit_file, read_file
 from .models import ToolNamespace, AgentInterrupt, JobSubmission, AskForArgs, StepNodeContext
 from typing import List,  Dict,  Any, Literal, Optional, Tuple, Annotated
-import httpx, logging, uuid, os
+import httpx, logging, uuid, os, aiofiles, json
+from json import JSONDecodeError
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,9 @@ def init_job_manager_tools(job_manager_url: str, http_client:httpx.AsyncClient):
                          result_patterns: Optional[List[str]] = None,
                          job_uuid: Annotated[Optional[str], InjectedToolArg] = None) -> Tuple[bool, Any]:
         '''
-        Submit a job to job manager.
+        Submit a job to job manager. Before submitting do the following check:
+        - There is one and only one `job_description.json` and `run.sh` in local_dir.
+        - In `job_description.json`, if `batch_job = true`, `n_jobs` must be > 1.
         Args:
             job_description: Description of the job.
             local_dir: The local workdir where the files to be submitted exist. One job_description.json and one run.sh file should exist in local_dir.
@@ -60,8 +63,26 @@ def init_job_manager_tools(job_manager_url: str, http_client:httpx.AsyncClient):
         '''
         if not os.path.isfile(os.path.join(local_dir, "run.sh")):
             return (False, f"Error: run.sh does not exist in {local_dir}.")
-        if not os.path.isfile(os.path.join(local_dir, "job_description.json")):
+
+        job_des = os.path.join(local_dir, "job_description.json")
+        if not os.path.isfile(job_des):
             return (False, f"Error: job_description.json does not exist in {local_dir}.")
+
+        async with aiofiles.open(job_des, mode="r") as f:
+            content = await f.readlines()
+            try:
+                job_des_dict = json.loads(''.join(content))
+            except JSONDecodeError as e:
+                return (False, f"Error: {e}\nCannot decode {job_des}.")
+
+            for key_name in ["description", "job_name", "use_gpu", "batch_job", "n_jobs", "workload", "placeholders"]:
+                if not key_name in job_des_dict:
+                    return (False, f"Error: Field {key_name} is missing in {job_des}.")
+
+            if job_des_dict["n_jobs"] == 1 and job_des_dict["batch_job"]:
+                return (False, f"Error: The number of jobs in a batch job must be > 1.\nGot n_jobs={job_des_dict["n_jobs"]} and batch_job={job_des_dict["batch_job"]}")
+
+        
         base = Path(local_dir)
         for a in ["run.sh", "job_description.json"]:
             files = [str(fpath) for fpath in base.rglob(a) if fpath.is_file()]

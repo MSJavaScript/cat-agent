@@ -17,6 +17,8 @@ The tests are grouped by what they exercise:
 | `test_agent_liveness.py` | no | no | StepNode run registry, crash/cancel/dead-run reporting, and the request queue's waits. |
 | `test_agent_concurrency.py` | no | no | Per-thread run serialization, stale job-callback rejection, deterministic `job_uuid`, and the synchronous `202` JobResult ACK. |
 | `test_agent_multi_interrupt.py` | no | no | Sibling interrupts of one StepNode/orchestrator are merged and resumed once; answers may arrive in separate invocations, and different steps are not merged. |
+| `test_agent_invalid_tool_calls.py` | no | no | A model response with unparseable tool-call arguments (`invalid_tool_calls`, empty `tool_calls`) is answered with an error `ToolMessage` and retried instead of ending the turn; bounded for both the orchestrator and the StepNode. |
+| `test_jobmanager_agent.py` | no | no (fake provider) | `run_job_agent`'s update-stream reader skips `None` node updates (an `after_model` middleware with nothing to add) instead of crashing before the tool node runs; the jobmanager agent also repairs unparseable tool calls. |
 | `test_jobmanager_recovery.py` | no | embedded | Crash recovery: resumable submission/finalization, callback outbox, local exit codes, per-thread locks. |
 | `test_cli_jobs.py` | no | mocked HTTP | The debug CLI polls `/status/{job_uuid}` and resumes a JobSubmission itself. |
 | `test_app_skill_init.py` | no | no | Skill-index loading/remapping, graph `loaded_skills` seeding, 100-character skill-tool payloads, CLI parser options, and agent logging. |
@@ -152,6 +154,8 @@ python -m check.test_register_raw_plan
 python -m check.test_agent_stepnode
 python -m check.test_agent_state_sync
 python -m check.test_agent_multi_interrupt
+python -m check.test_agent_invalid_tool_calls
+python -m check.test_jobmanager_agent
 python -m check.test_jobmanager_recovery
 python -m check.test_cli_jobs
 python -m check.test_app_skill_init
@@ -191,6 +195,49 @@ that prevent the router from re-issuing the same preparation request:
 - `orchestrator_request_queue` **rehydrates** a queued request's `steps` from
   the current outer state, so an old request cannot dispatch stale
   `workdir`/`preparation_stage` values.
+
+### Unparseable tool calls in the orchestrator and StepNode
+
+```bash
+python -m check.test_agent_invalid_tool_calls
+```
+
+When a provider truncates tool-call arguments, LangChain stores the call in
+`AIMessage.invalid_tool_calls` and leaves `tool_calls` empty. Both agent loops
+used to treat that as a finished turn:
+
+- the orchestrator returned to the outer workflow without doing the work, so a
+  dispatched preparation request stayed `sent=True` and the run waited forever
+  (there is no later event that expires it once the graph reaches `END`);
+- the StepNode skipped the work and went straight to finalization, reporting a
+  step result for something that never ran.
+
+`catagent/invalid_tool_calls.py` answers each malformed call with an error
+`ToolMessage` and asks the model again. The orchestrator does this in an
+`after_model` middleware (`recover_invalid_tool_calls`, which jumps back to
+`model`); the StepNode does it in `route_after_model`. After
+`MAX_REPAIR_ROUNDS` (3) the error replies are still recorded but the turn ends,
+so a model stuck on invalid JSON cannot loop forever. Responses that mix valid
+and invalid calls are left to the normal tool loop, which already answers the
+malformed siblings before the next model request.
+
+### Unparseable tool calls in the jobmanager agent
+
+```bash
+python -m check.test_jobmanager_agent
+```
+
+`run_job_agent` reads the inner jobmanager graph with `stream_mode="updates"`
+and used to assume every update was a dict. A node that returns `None` (or
+`{}`) — which is what `after_model` middleware does when it has nothing to add
+— is reported by LangGraph as `{node: None}`, so `update.get("messages")`
+raised `AttributeError` right after the model turn, before the tool node ran.
+`manager.py` then retried three times with fresh thread ids and swallowed the
+exception, surfacing only the misleading `Agent can not preprocess the job`.
+
+The reader now skips non-dict updates, and the retry loop logs the exception
+instead of hiding it. The test also checks that
+`recover_invalid_tool_calls` repairs malformed calls in this graph.
 
 ### Debug CLI job polling
 

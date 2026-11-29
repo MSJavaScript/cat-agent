@@ -19,9 +19,14 @@ Finetuing is a fast method to get accurate MLFF from a pre-trained model. This s
 
 Build the initial and final states (IS and FS) for each elementary reaction and interpolate between IS and FS to get a rough NEB path (only used to sample structures, as IS and FS are not relaxed yet). Use `scripts/rattle_configs.py` to perturb the atomic postions:
 ```bash
-python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2  
+python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 
+# add --lift_ads and --ads_indices to add an extra structure, in which adsorbate atoms are lift from the surface  
 ``` 
-This enlarges the configuration space covered by training dataset. The rattle displacement is larger for light elements and surface adsorbates, which can leave atom pairs too crowded and produce very large forces. Pass `--min_dist_delta D` to push apart any pair closer than the sum of the two covalent radii minus `D` (Å) after rattling; without this option no distance check is performed. `D` must be larger than `r_i + r_j - d_ij` of a normal bond, otherwise real bonds are treated as overlaps (covalent radii overestimate metallic bond lengths, so use a larger `D` for metals); larger `D` is more permissive. Overlaps that cannot be removed this way (for example because the perturbed cell itself is too small) are reported as a warning. We can use a script like below to perturb structures and generate VASP inputs for single point calculations in batch:
+This enlarges the configuration space covered by training dataset. The rattle displacement is larger for light elements and surface adsorbates, which can leave atom pairs too crowded and produce very large forces. Pass `--min_dist_delta D` to push apart any pair closer than the sum of the two covalent radii minus `D` (Å) after rattling; without this option no distance check is performed. `D` must be larger than `r_i + r_j - d_ij` of a normal bond, otherwise real bonds are treated as overlaps (covalent radii overestimate metallic bond lengths, so use a larger `D` for metals); larger `D` is more permissive. Overlaps that cannot be removed this way (for example because the perturbed cell itself is too small) are reported as a warning.
+
+When run structure relaxation and NEB, the main reason of failure is adsorbates detaching from the surface, while training dataset has no such configurations, so MLFF cannot correctly predict the force. Use `--lift_ads` option to add an extra structure in which adsorbate atoms are lift from the surface, recommended value is [1.5, 2.0]. Note that, this option simply add the z-coordinates by `lift_ads`, please make sure vacuum is in z-direction.
+
+We can use a script like below to perturb structures and generate VASP inputs for single point calculations in batch:
 
 ```bash
 i=0

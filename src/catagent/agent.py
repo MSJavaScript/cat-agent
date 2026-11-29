@@ -737,7 +737,11 @@ def create_catagent(model:BaseChatModel,
     def init_skills_node(state:WorkflowState):
         skills = state.get("loaded_skills") or loaded_skills
         updates: Dict[str, Any] = {
-            "skill_artifacts_pathes": skill_artifacts_from_skills(skills)
+            "skill_artifacts_pathes": skill_artifacts_from_skills(skills),
+            # `init_skills` is the first orchestrator dispatch, so it must own
+            # the busy flag: the request queue may not start a second turn
+            # while this one is running (or paused on an interrupt).
+            "orchestrator_is_working": True,
         }
         if not state.get("loaded_skills"):
             updates["loaded_skills"] = loaded_skills

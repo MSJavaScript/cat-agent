@@ -52,7 +52,7 @@ def _is_markdown_line(line: str) -> bool:
 
     for name in names:
         name = name.rstrip("/@*=|").lower()
-        if name.endswith(_MARKDOWN_EXTENSIONS):
+        if name.endswith(_MARKDOWN_EXTENSIONS) or name.endswith('chat.txt'):
             return True
     return False
 

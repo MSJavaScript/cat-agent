@@ -11,6 +11,9 @@ python3 rattle_configs.py -i TiO2.extxyz -o TiO2_rattle.extxyz -n 2 -c
 # Also push apart overlapping atoms: no pair is left closer than
 # (covalent radius of atom 1 + covalent radius of atom 2 - 0.3 A).
 python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --min_dist_delta 0.3
+
+# Lift the adsorbate to vacuum. Additionally generate a structure in which z-coordinates of adsorbate atoms are added by `lift_ads`.
+python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --lift_ads 0.5 --ads_indices "20,21,22"
 """
 
 from ase.cell import Cell
@@ -125,6 +128,11 @@ parser.add_argument("--min_dist_delta",
                     default=None, 
                     help="If set, atoms closer than the sum of their covalent radii minus this value (Angstrom) are pushed apart. Default None, i.e. no overlap check.")
 
+parser.add_argument("--lift_ads", type=float, default=None,
+                    help="If set, additional generate a structure in which adsorbate detaches from the surface. This simply add the `lift_ads` value to the z-coordinates of adsorbate atoms, please make sure the slab vacuum is in z-direction. Recommend 1.5~2.0.")
+
+
+parser.add_argument("--ads_indices", type=str, default=None, help="The indices of adsorbate atoms, separated by commas. e.g. 17,18,19, start from 0.")
 
 args = parser.parse_args()
 
@@ -137,6 +145,24 @@ elif args.infile.endswith(".extxyz"):
     input_structs = read(args.infile, index=":")
 else:
     print("Error: Only read POSCAR, CONTCAR and extxyz file.")
+    exit(1)
+
+lift_ads = args.lift_ads
+n_perturb = args.n_perturb
+ads_indices:str = args.ads_indices
+
+if lift_ads:
+    if not ads_indices:
+        print("Error: You must set indices of adsorbate atoms by --ads_indices option if you set --lift_ads.")
+        exit(1)
+
+    ads_indices = ads_indices.strip().replace(' ', '')
+    ads_indices = list(map(int, ads_indices.split(',')))
+    
+    if lift_ads < 0:
+        print(f"Error: --lift_ads must be > 0, got {lift_ads}.")
+        exit(1)
+    n_perturb += 1
 
 
 max_try = 100
@@ -160,7 +186,7 @@ for atoms in input_structs:
         fix_index = atoms.constraints[0].get_indices()
         score[fix_index] = 0
     
-    for i in range(args.n_perturb):
+    for i in range(n_perturb):
 
         cell = atoms.get_cell()
         if args.cell_perturb:
@@ -184,6 +210,11 @@ for atoms in input_structs:
         positions = atoms_new.get_positions() \
             + vec*abs(args.dx)*score[:, np.newaxis] \
             + (np.random.random((n_atoms, 3)) - 0.5)*abs(args.dx)
+
+        if lift_ads and i == n_perturb-1:
+            for ai in ads_indices:
+                positions[ai, 2] += lift_ads
+
         atoms_new.set_positions(positions)
 
         if args.min_dist_delta is not None:

@@ -11,7 +11,7 @@ python3 generate_kpoints.py --poscar POSCAR mesh --kspacing 0.25
 # print special kpoints
 python3 generate_kpoints.py --poscar POSCAR line --pbc '1,1,1'
 
-# Generate KPOINTS by line mode
+# Generate KPOINTS by line mode, NOTE: You should repeat the special kpoints symbol to build a continuous kpath
 python3 generate_kpoints.py --poscar POSCAR line --pbc '1,1,1' --kpath 'GXXWWG'
 """
 

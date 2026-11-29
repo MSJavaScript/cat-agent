@@ -11,6 +11,7 @@ from langgraph.prebuilt import ToolNode
 
 from .models import StepNodeState, StepNodeContext, InterruptState, RawStepResult
 from .init_tools import get_tool_node, TOOLS_BY_NAME
+from catagent.invalid_tool_calls import invalid_tool_call_recovery
 from typing import List, Dict, Any
 import copy, httpx, json, logging, os, tempfile, time
 
@@ -413,7 +414,22 @@ def route_after_model(state: StepNodeState) :
     last = state["messages"][-1]
     if getattr(last, "tool_calls", None):
         return Command(goto="tool_node")
-    elif not state["stepnode_finalization"]:
+    if not state["stepnode_finalization"]:
+        # Unparseable tool-call arguments land in ``invalid_tool_calls`` and
+        # leave ``tool_calls`` empty.  Treating that as a finished turn would
+        # skip the work and go straight to finalization, so answer the
+        # malformed calls and call the model again (bounded; see
+        # ``invalid_tool_calls``).
+        recovery = invalid_tool_call_recovery(
+            state["messages"], source="stepnode")
+        if recovery is not None:
+            repairs, retry = recovery
+            if retry:
+                return Command(goto="model_node", update={"messages": repairs})
+            # Out of repair rounds: record the error(s) and finalize normally.
+            return Command(goto="model_node",
+                           update={"messages": repairs,
+                                   "stepnode_finalization": True})
         return Command(goto="model_node", update={"stepnode_finalization": True})
     else:
         return Command(goto=END)

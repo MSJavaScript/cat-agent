@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END
 from langgraph.types import Send
 
@@ -229,6 +230,18 @@ class _FakeState:
         self.values = values
 
 
+class _PrunableInMemorySaver(InMemorySaver):
+    """``InMemorySaver`` plus the async prune hook ``step_node`` calls.
+
+    ``step_node`` prunes the per-step checkpoint after a turn (and after a
+    crash/cancel).  The base ``InMemorySaver`` raises ``NotImplementedError``
+    from ``aprune``; these tests do not exercise pruning, so a no-op is enough.
+    """
+
+    async def aprune(self, thread_ids, *, strategy: str = "keep_latest") -> None:
+        return None
+
+
 class _FailingStepNode:
     async def astream(self, *args, **kwargs):
         raise RuntimeError("boom")
@@ -255,8 +268,6 @@ class _SuccessfulStepNode:
 
 
 def _build_step_node(fake_stepnode):
-    from langgraph.checkpoint.memory import InMemorySaver
-
     import catagent.agent as agent_module
     from check.scripted_model import ScriptedModel
 
@@ -267,7 +278,7 @@ def _build_step_node(fake_stepnode):
             model=ScriptedModel(),
             job_manager_url="http://127.0.0.1:1",
             http_client=None,
-            checkpointer=InMemorySaver(),
+            checkpointer=_PrunableInMemorySaver(),
         )
     finally:
         agent_module.create_stepnode_agent = original_factory

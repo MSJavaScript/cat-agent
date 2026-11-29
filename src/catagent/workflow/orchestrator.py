@@ -1,12 +1,14 @@
 from langchain.chat_models import BaseChatModel
 from langchain.agents import create_agent, AgentState 
-from langchain.agents.middleware import wrap_model_call, wrap_tool_call, ModelRequest, ModelResponse
+from langchain.agents.middleware import after_model, wrap_tool_call
 from langgraph.errors import GraphBubbleUp
+from langgraph.runtime import Runtime
 from langgraph.types import Command, Checkpointer, interrupt
 from langchain.messages import ToolMessage
 from langchain.tools import tool, ToolRuntime
 
 from .models import dict_reducer, Step, SkillMetadata, RawPlan
+from catagent.invalid_tool_calls import invalid_tool_call_recovery
 from catagent.stepnode.models import InterruptState
 
 import httpx
@@ -120,6 +122,31 @@ class OrchestratorContext(TypedDict):
     # 键是目录绝对路径，值是目录说明，例如其中包含什么文件
     resource_dirs: Dict[str, str] 
 
+
+@after_model(can_jump_to=["model"])
+def recover_invalid_tool_calls(state: OrchestratorAgentState,
+                               runtime: Runtime[OrchestratorContext]):
+    """Retry the turn when the model emitted unparseable tool-call arguments.
+
+    Without this, an ``AIMessage`` whose ``tool_calls`` is empty (because every
+    call landed in ``invalid_tool_calls``) satisfies ``len(tool_calls) == 0`` in
+    ``create_agent``'s model-to-tools edge, so the turn ends as if the model had
+    answered.  The outer workflow then sees no state change and the dispatched
+    request is never completed.  Answer the malformed calls and loop back to the
+    model instead.
+    """
+    recovery = invalid_tool_call_recovery(
+        state.get("messages") or [], source="orchestrator")
+    if recovery is None:
+        return None
+
+    repairs, retry = recovery
+    update: Dict[str, Any] = {"messages": repairs}
+    if retry:
+        update["jump_to"] = "model"
+    return update
+
+
 def create_orchestrator_agent(model:BaseChatModel, 
                               system_skill_path:List[str], 
                               job_manager_url:str,
@@ -149,6 +176,5 @@ def create_orchestrator_agent(model:BaseChatModel,
                                       state_schema=OrchestratorAgentState,
                                       context_schema=OrchestratorContext,
                                       checkpointer=checkpointer,
-                                      middleware=[handle_tool_error]) 
-    # debug 阶段先不考虑任何中间件
+                                      middleware=[handle_tool_error, recover_invalid_tool_calls]) 
     return orchestrator_agent

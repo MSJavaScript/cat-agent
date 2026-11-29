@@ -4,11 +4,12 @@ from langgraph.types import Checkpointer
 from langchain.tools import tool, ToolRuntime
 from langchain_core.messages import HumanMessage, AIMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
-from langchain.agents.middleware import wrap_model_call, ModelRequest, ModelResponse
+from langchain.agents.middleware import wrap_model_call, after_model, ModelRequest, ModelResponse
 from langchain.agents.structured_output import ToolStrategy
 from typing import Callable
 
-from typing import List, Literal, Dict
+from catagent.invalid_tool_calls import invalid_tool_call_recovery
+from typing import List, Literal, Dict, Any
 from catagent.jobmanager.base import BaseProvider
 from .util_tools import execute_shell, edit_file, preprocessing_validation
 import os, httpx, logging
@@ -17,7 +18,19 @@ from .models import JobManagerAgentContext, JobManagerAgentOutput
 
 logger = logging.getLogger("jobmanager")
 
-    
+
+@after_model(can_jump_to=["model"])
+def recover_invalid_tool_calls(state, runtime):
+    recovery = invalid_tool_call_recovery(state.get("messages") or [], source="jobmanager")
+    if recovery is None:
+        return None
+
+    repairs, retry = recovery
+    update: Dict[str, Any] = {"messages": repairs}
+    if retry:
+        update["jump_to"] = "model"
+    return update
+
 
 @wrap_model_call
 async def phase_based_tools(
@@ -108,7 +121,7 @@ class JobManagerAgent:
                                      get_job_env, get_remote_files_list, preprocessing_validation],
                              context_schema=JobManagerAgentContext,
                              response_format=ToolStrategy(JobManagerAgentOutput, handle_errors=True),
-                             middleware=[phase_based_tools])
+                             middleware=[phase_based_tools, recover_invalid_tool_calls])
         return agent 
 
 
@@ -147,6 +160,13 @@ async def run_job_agent(
         if chunk["type"] != "updates":
             continue 
         for _, update in chunk["data"].items():
+            # A node may return ``None`` (or ``{}``), which LangGraph reports as
+            # ``{node: None}`` in the updates stream.  ``after_model``
+            # middleware does exactly that when it has nothing to add.  Such an
+            # update has no messages; it must not crash the consumer, otherwise
+            # the run is abandoned before the tool node executes.
+            if not isinstance(update, dict):
+                continue
             messages = update.get("messages", [])
             if not messages:
                 continue
