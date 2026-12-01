@@ -9,11 +9,12 @@ python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2
 python3 rattle_configs.py -i TiO2.extxyz -o TiO2_rattle.extxyz -n 2 -c
 
 # Also push apart overlapping atoms: no pair is left closer than
-# (covalent radius of atom 1 + covalent radius of atom 2 - 0.3 A).
+# (covalent radius of atom 1 + covalent radius of atom 2 - 0.3 A). Recommend min_dist_delta = 0.3 ~ 0.5.
+# too small min_dist_delta (<0.3) will destroy the structure
 python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --min_dist_delta 0.3
 
 # Lift the adsorbate to vacuum. Additionally generate a structure in which z-coordinates of adsorbate atoms are added by `lift_ads`.
-python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --lift_ads 0.5 --ads_indices "20,21,22"
+python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --lift_ads 1.0 --ads_indices "20,21,22"
 """
 
 from ase.cell import Cell
@@ -126,10 +127,10 @@ parser.add_argument("--dv",
 parser.add_argument("--min_dist_delta", 
                     type=float, 
                     default=None, 
-                    help="If set, atoms closer than the sum of their covalent radii minus this value (Angstrom) are pushed apart. Default None, i.e. no overlap check.")
+                    help="If set, atoms closer than the sum of their covalent radii minus this value (Angstrom) are pushed apart. Default None, i.e. no overlap check. Recommend 0.3~0.5, <0.3 usually destroys the structure.")
 
 parser.add_argument("--lift_ads", type=float, default=None,
-                    help="If set, additional generate a structure in which adsorbate detaches from the surface. This simply add the `lift_ads` value to the z-coordinates of adsorbate atoms, please make sure the slab vacuum is in z-direction. Recommend 1.5~2.0.")
+                    help="If set, additional generate a structure in which adsorbate detaches from the surface. This simply add the `lift_ads` value to the z-coordinates of adsorbate atoms, please make sure the slab vacuum is in z-direction. Recommend 1.0~1.5.")
 
 
 parser.add_argument("--ads_indices", type=str, default=None, help="The indices of adsorbate atoms, separated by commas. e.g. 17,18,19, start from 0.")

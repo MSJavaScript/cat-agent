@@ -90,7 +90,7 @@ def set_step_workdir(runtime:ToolRuntime[Any], step_id:str, workdir:str):
 @tool 
 def set_step_preparation_done(runtime:ToolRuntime[Any], step_id:str, flag:bool):
     '''
-    Set the `preparation_done` flag of a step. ONLY for preparation phase, before call this tool, please call `get_current_phase` to confirm the agent working phase. The following conditions should be always true: `(not preparation_done) and status == 'pending'`, `preparation_done and status != 'pending'`.
+    Set the `preparation_done` flag of a step. ONLY for preparation phase, before call this tool, please call `get_current_phase` to confirm the agent working phase. 
     Args:
         step_id: Unique id of the step.
         flag: If the preparation is done.

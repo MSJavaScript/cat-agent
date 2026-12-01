@@ -656,7 +656,7 @@ def read_file(
         `total_lines`, the returned range, `lines` as `[line_number, content]`
         pairs, `truncated`, and `next_start_line`.
     '''
-    policy_error = _file_policy_error(runtime, file_path, "edit")
+    policy_error = _file_policy_error(runtime, file_path, "read", allow_skill_dirs=True)
     if policy_error:
         return policy_error
     
@@ -876,7 +876,7 @@ def edit_file(
         line counts, and a numbered `preview` + unified `diff` of the result.
         No re-read is needed to verify the edit.
     '''
-    policy_error = _file_policy_error(runtime, file_path, "read", allow_skill_dirs=True)
+    policy_error = _file_policy_error(runtime, file_path, "edit")
     if policy_error:
         return policy_error
     

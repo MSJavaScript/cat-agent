@@ -543,17 +543,37 @@ class SlurmProvider(BaseProvider):
                              f"{output['stderr'].strip()}")
                 return False
 
-            # The archive is complete and verified, so result files may
-            # overwrite older files (including files left by a failed
-            # download).  Inputs are excluded to keep the local workdir
-            # authoritative for them.
+            # Unpack next to the archive first and merge into local_dir only
+            # after the whole tree is on disk.  Extracting with `-C local_dir`
+            # writes every member in place, so an extraction that dies halfway
+            # (disk full, permission error) leaves local_dir with some result
+            # files already replaced and the rest still stale.  rsync writes
+            # each file under a temporary name and renames it, so a failed
+            # merge never truncates a file that is already in local_dir.
+            stage_dir = os.path.join(tmpdir, "results")
+            os.makedirs(stage_dir)
             output = await run_shell_command(
-                f"tar -xzf {shlex.quote(archive)} -C {shlex.quote(local_dir)} "
-                f"--exclude='*.py' --exclude='*.json' --exclude='*.md' --exclude='*.sh' "
-                f"--exclude=INCAR --exclude=POSCAR --exclude='POTCAR*'",
-                cwd=tmpdir, timeout=120)
+                f"tar -xzf {shlex.quote(archive)} -C {shlex.quote(stage_dir)}",
+                cwd=tmpdir, timeout=300)
             if output["return_code"] != 0:
-                logger.error(f"Fail to unpack the result archive in {local_dir}. "
+                logger.error(f"Fail to unpack the result archive for "
+                             f"{slurm_job_id}: {output['stderr'].strip()}")
+                return False
+
+            # `rsync -a` merges the tree recursively (unlike `mv dir/* .`,
+            # which nests a directory that already exists in local_dir) and
+            # overwrites result files left by a failed download.  Inputs and
+            # scripts are excluded to keep the local workdir authoritative for
+            # them.  `-I` bypasses rsync's size+mtime quick check, which can
+            # otherwise skip a result file that happens to match the stale
+            # local copy (the old `tar -x` always overwrote unconditionally).
+            output = await run_shell_command(
+                f"rsync -a -I --exclude='*.py' --exclude='*.md' --exclude='*.sh' "
+                f"--exclude=INCAR --exclude=POSCAR --exclude='POTCAR*' "
+                f"{shlex.quote(stage_dir)}/ {shlex.quote(local_dir)}/",
+                cwd=tmpdir, timeout=300)
+            if output["return_code"] != 0:
+                logger.error(f"Fail to merge the result files into {local_dir}. "
                              f"{output['stderr'].strip()}")
                 return False
         finally:

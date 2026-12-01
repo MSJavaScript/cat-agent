@@ -64,7 +64,7 @@ Rules:
 1. Get the available resources and remote files list of the provider. 
 
 2. `cd` to the local dir of input files. Read  `job_description.json`. Select the appropriate machine type or queue partition. For CPU jobs, you may follow the table below to select a machine or partition (VASP NEB needs to optimize all the images simultaneously, the workload will be medium or higher even though the system is small). 
-    | Workload | Number of CPU cores|
+    | Workload of each job| Number of CPU cores|
     | ---- | ---- |
     | mini | 8 |
     | low | 16 |
@@ -72,7 +72,7 @@ Rules:
     | high | 32 |
     | ultra high | 64 |
 
-NOTE: Do not waste CPUs cores. For example, if there is only one NEB job with medium workload, but CPU has 64 cores, then try to fully use these cores.
+    Do not waste CPUs cores. For example, if there is only one NEB job with medium workload, but CPU has 64 cores, then try to fully use these cores. And criterion given above applies to "A SINGLE JOB", if the workload is "mini" and you want to run 4 mini jobs at the same time, you should use 8*4 = 32 cores.
 
 3. Write a `job.json` with the following content (if there are several groups of jobs, `job.json` should be generated in each dir of groups): 
     ```json
@@ -199,59 +199,39 @@ You need to select a queue partition on slurm provider, usually every node on a 
 
 **Important**: Unless otherwise specified, the computing nodes on Slurm platform are exclusive. That is, if a node has 64 cores but only 1 core is used for running a job, no other jobs can be submitted on that node until the job ends, and the billing will be based on 64 cores. To avoid waste, multiple small jobs can be run simultaneously on a node.
 
-Suppose there are 64 cores in a node, and you have 8 low workload jobs in dirs `calc_0` to `calc_7`. Then you should write `run.sh` as the following:
+Suppose there are 32 cores in a node, and you have 8 mini workload jobs in dirs `calc_0` to `calc_7`. Then you should write `run.sh` as the following:
 
 ```bash
 for((i=0;i<=6;++i))
 do
-    cd calc_${i}
-    # use 8 cores to run the program
-    # e.g. 
-    mpirun -n 8 vasp_std > vasp.stdout & 
+    # use 8 cores to run a mini workload job, 
     # & is required to make vasp run in the background
+    cd calc_${i}
+    mpirun -n 8 vasp_std > vasp.stdout & 
     cd ..
-    # or (cd calc_${i} && mpirun -n 8 vasp_std > vasp.stdout) &
-    sleep 5.0 # Add sleep here to wait shortly
-done
 
+    # or (cd calc_${i} && mpirun -n 8 vasp_std > vasp.stdout) &
+
+    sleep 5.0 # Add sleep here to wait shortly
+    if [ ${i} -eq 3 ]
+    then
+        # Because there are 32 cores, 4 jobs already use all the cores
+        # We should wait there to let all the jobs complete
+        wait 
+    fi
+done
 cd calc_7
 # But don't add & here, or the script will exit and job will be killed
 mpirun -n 8 vasp_std > vasp.stdout
 cd ..
-
-# or you can add a wait below
+# or you can add a `wait` here.
 # wait
 ```
-**The number of cores used should not be larger than the total number of cores in a node.** 
 
-If there are 16 cores in a node, and there are 4 jobs each requires 8 cores, you can write `run.sh` as the following.
-
-```bash
-cd calc_0
-mpirun -n 8 vasp_std > vasp.stdout &
-cd ..
-sleep 5.0
-
-cd calc_1
-mpirun -n 8 vasp_std > vasp.stdout &
-cd ..
-
-# Add a wait here to wait all the task done.
-# If you don't wait, there maybe more than 16 cores are used
-# the program will corrupt. 
-wait 
-
-cd calc_2
-mpirun -n 8 vasp_std > vasp.stdout &
-cd ..
-sleep 5.0
-
-cd calc_3 
-# No & behind the last command 
-mpirun -n 8 vasp_std > vasp.stdout 
-cd ..
-
-```
+### Precautions
+- Never use more cores than the total number of CPU cores of a machine, this directly makes all the processes get stuck and the job may never finish. Think twice before you add a "&" after a command.
+- Make sure fully use all the available cores. If a machine has N cores, use them as much as possible, unless the job is tiny and too much cores will reduce the parallel efficiency.
+- Most platforms limit the total number of submitted jobs, it is recommended to group jobs into no more than 30 groups. Try to use machines with more cores to run multiple tasks simultaneously to reduce waiting time.
 
 ## Bash Usage Tips
 

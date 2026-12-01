@@ -259,7 +259,7 @@ class BohrProvider(BaseProvider):
                 return False
 
             output = await run_shell_command(
-                "unzip -o out.zip -x \"*.md\" \"*.json\" \"*.sh\" \"*.py\"",
+                "unzip -o out.zip -x \"*.md\" \"*.sh\" \"*.py\"",
                 zipdir, 120)
             if output["return_code"] != 0:
                 logger.error(f"Fail to unzip out.zip in {zipdir}. {output['stderr'].strip()}")

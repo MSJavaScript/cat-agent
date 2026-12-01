@@ -56,7 +56,7 @@ def init_planner_tool(model:BaseChatModel):
 
 
         prompt = f"Please make plan for the question/job below:\n {task_content}"
-        if len(task_content) > 0:
+        if len(task_context) > 0:
             prompt += f"Additional informations:\n {task_context}"
 
         prompt += f"{skill_doc}\n\n{guidance}"
@@ -89,7 +89,7 @@ def init_planner_tool(model:BaseChatModel):
             raw_plan_id_list.append(int(b))
         rawplan_id = f"rawplan-{max(raw_plan_id_list)+1 if raw_plan_id_list else 0}"
 
-        returned_message = f"{warnning_message}Raw plan abstract:\nExecution flow (tuple with same elements, such as (idx, idx), represents an isolated node idx): {response.topology}\nSteps:\n"
+        returned_message = f"{warnning_message}Raw plan overview(call `get_raw_plan_content` to get details):\nExecution flow (tuple with same elements, such as (idx, idx), represents an isolated node idx): {response.topology}\nSteps:\n"
         for i, raw_step in enumerate(response.steps):
             returned_message += f"Step {i}({raw_step.name}): {raw_step.content}\n"
         returned_message += (f"The raw plan has been written to the agent state under the id "
@@ -254,7 +254,7 @@ def init_planner_tool(model:BaseChatModel):
 
             raw_plan_keys.remove(raw_plan_id)
 
-            message = f"Raw plan {raw_plan_id} is registered and removed. {len(raw_plan_keys)} raw plan(s) lefted in agent state: {raw_plan_keys}.\n"
+            message = f"Raw plan {raw_plan_id} is registered and removed. {len(raw_plan_keys)} raw plan(s) lefted in agent state: {raw_plan_keys}. Call `get_step_content` to get the content of a registered step.\n"
 
             message += "Workflow topology of added steps:\n\n|step_id|name|depend_on|required_by|\n|---|---|---|---|\n"
             for i in range(n_steps):
@@ -293,7 +293,7 @@ def init_planner_tool(model:BaseChatModel):
 
             raw_plan_keys.remove(raw_plan_id)
 
-            message = f"Raw plan {raw_plan_id} is registered and removed. {len(raw_plan_keys)} raw plan(s) lefted in agent state:{raw_plan_keys}\nStep object replacement ( old → new ):\n"
+            message = f"Raw plan {raw_plan_id} is registered and removed. {len(raw_plan_keys)} raw plan(s) lefted in agent state:{raw_plan_keys}. Call `get_step_content` to get the content of a registered step. \nStep object replacement ( old → new ):\n"
 
             step_dict:Dict[str, Step] = runtime.state.get("steps") or dict()
             update = dict()

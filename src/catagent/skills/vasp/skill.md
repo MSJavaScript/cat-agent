@@ -17,8 +17,34 @@ Basic input files of VASP are `INCAR`, `POSCAR`, `KPOINTS` and `POTCAR`. Specifi
 ### INCAR
 Here are some basic INCAR parameter setting knowledge. For the parameter settings of a specific function, please refer to the corresponding skill. After you determine the INCAR tags, you should call `pause_to_ask` to confirm with the user. This also applies to any other computation softwares.
 
+General setting of INCAR in catalytic calculation
+```
+ENCUT = 400
+PREC = Normal
+ALGO = Fast
+EDIFF = 1.0e-5
+NELM = 120 # Usually need more electronic steps
+NCORE = 4  # or 2
+
+# For large supercell,
+LREAL = Auto
+
+# WAVECAR and CHGCAR are usually not needed
+LWAVE = .FALSE.
+LCHARG = .FALSE.
+
+# RPBE describe adsorption energy better
+GGA = RP 
+
+# For structure optimization
+EDIFFG = -0.1
+IBRION = 2
+NSW = 200
+NELMIN = 4 # Use this in structure optimization, NEB or AIMD
+```
+
 #### Calculation precision
-For most calculations, `PREC=Normal` and `EDIFF = 1.0e-5` are fine. `PREC=Accurate` is only required when we need very accurate force, it increase 30% computation cost. For `ENCUT`, `ENCUT = 400` is good for most cases, especially for catalytic computation, in which we only need relative energies and error cancellation can guarantee a good precision.
+For most calculations, `PREC=Normal` and `EDIFF = 1.0e-5` are fine. Avoid `PREC=Accurate`, because "Accurate" is only required when we need very accurate force, it increase 30% computation cost. For `ENCUT`, `ENCUT = 400` is good for most cases, especially for catalytic computation, in which we only need relative energies and error cancellation can guarantee a good precision.
 
 #### Electronic step algorithm
 For catalytic computation, we usually use `ALGO = Fast`. For other cases we can use `ALGO = Normal` (default setting). If electronic step fails to converge, switch to `ALGO = Conjugate`, a more robust algorithm.
@@ -34,7 +60,6 @@ Use `ISMEAR = 1` or `2` for metallic system, `SIGMA = 0.2` is a reasonable choic
 
 #### Spin polarization, DFT+U and vdW correction
 More setting does not mean more accurate, because all the methods are approximation. `ISPIN = 2`, `LDAU = .TRUE.` or `IVDW` increase the computation cost a lot, you should pause to ask the user if they want to use these settings. Also, you should ask them for `MAGMOM` if `ISPIN = 2` is used, and ask them for the settings of other DFT+U tags if `LDAU = .TRUE.`, e.g. `LDAUU`, `LDAUL`, `LDAUJ`, `LMAXMIX`, and `LDAUTYPE`.
-
 
 
 ### POSCAR
