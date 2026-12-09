@@ -1,57 +1,87 @@
-"""
-Extract structures from structural relaxation, NEB or MD trajectories.
+'''
+Check the trajectory of structure relaxation, see if adsorbate detached from the surface, dissociated or combined. Check the trajectory of NEB, check if the neb path distorted during relaxation. If the trajectory contains such abnormal frames, this script generates a json reporting the location of these frames, otherwise print a "trajectory is normal" message, no json is written.
 
-If the number of ionic steps in the trajectory is larger than the given
-threshold, the trajectory is considered problematic and structures are sampled
-from it for DFT labelling.
+For structure relaxation, the layout of json is:
+```json
+{
+  "detaching": [
+    {
+      "persistent": true,
+      "starting_index": 15,
+      "steps_span": 52
+    },
+    ...
+  ],
+  "connection_change": [
+  ]
+}
+```
+"detaching" field contains all the adsorbate detaching frames, "connection_change" field contains the frames in which adsorbate dissociated or combined (the connection matrix changed). Each item has three fields:
+- persistent: If this abnormal structure persists in the trajectory.
+- starting_index: From which step the abnormal structure starts to appear.
+- steps_span: The number of steps in which abnormal structure persists. If "persistent" is false, this value is null.
+
+For NEB, the json layout is
+```json
+[
+  {
+    "pdi": 17.378485076049394,
+    "persistent": true,
+    "starting_index": 8,
+    "steps_span": 142
+  },
+  ...
+]
+```
+"pdi" is path distortion index, describes the severity of neb path distortion.
 
 Usage:
-# Extract structures from a structural relaxation
-python3 check_traj.py --traj opt.traj -o extracted_opt.extxyz -n 5
+# Check the relaxation trajectory
+python3 check_traj.py -i ini_opt.traj --json ini.json opt --ads_indices "27,28" 
 
-# Extract structures from an NEB trajectory. Two end points are ignored,
-# because they are IS and FS, which keep fixed during the relaxation.
-python3 check_traj.py --traj opt.traj -o extracted_neb.extxyz --neb -n 5
+# Check the NEB trajectory
+python3 check_traj.py -i r13_neb.traj --json r13.json neb
+'''
 
-Exit code is 0 when no structure needs to be extracted (the trajectory is
-considered converged) and 1 when the input is broken or cannot be read.
-
-The written extxyz contains geometry only: energies and forces computed by the
-MLFF are not copied, so the file can be labelled by DFT without stale labels.
-
-The atoms of every extracted frame are put into a canonical element order
-(heavy elements first, atoms of the same element keep their relative order).
-This keeps concatenated extxyz files - e.g. the IS, FS and NEB extractions of
-one system - compatible with ``extxyz_to_hdf5.py``, which cannot merge frames
-that list their atoms in different orders.
-"""
-
-from __future__ import annotations
-
-import argparse
-import logging
-import random
-import sys
-
-import numpy as np
+from ase.io import read
 from ase import Atoms
-from ase.io import read, write
+from ase.neighborlist import NeighborList, natural_cutoffs
+from typing import List, Dict, Any
+import argparse, json
+import numpy as np 
 
-LOG = logging.getLogger("check_traj")
-
-PERIOD_TOL = 1.0e-6  # Angstrom, used to detect repeated frames of an NEB
-
+EPS = 1.0e-6
+CRITERIA: Dict[str, Dict[str, Any]] = {
+    "stretch": {
+        "threshold": 0.90,
+        "unit": "max |ln(d/d0)|",
+        "description": "largest relative image spacing change vs initial path",
+    },
+    "contrast": {
+        "threshold": 0.50,
+        "unit": "excess of dmax/dmin over initial",
+        "description": "spacing non-uniformity relative to initial path",
+    },
+    "fold": {
+        "threshold": 0.50,
+        "unit": "drop of min cos(theta) vs initial",
+        "description": "local tangent reversal (path folding)",
+    },
+    "arc": {
+        "threshold": 0.50,
+        "unit": "L/L0 - 1",
+        "description": "total path-length inflation",
+    },
+    "progress": {
+        "threshold": 0.10,
+        "unit": "increase of arc-position deviation",
+        "description": "image pile-up / sliding relative to uniform arc positions",
+    },
+}
 
 def get_structures_distance(atoms1: Atoms, atoms2: Atoms) -> float:
-    """Total displacement (Angstrom) between two comparable structures.
-
-    Structures are comparable when they have the same number of atoms, the same
-    species in the same order, and the same cell. Otherwise ``np.nan`` is
-    returned and the pair is never treated as identical.
-
-    The fractional differences are wrapped into [-0.5, 0.5). For the small
-    displacements compared here this is a good approximation of the minimum
-    image convention (it is exact for orthogonal and near-orthogonal cells).
+    """
+    计算两个结构之间的距离，考虑周期性边界条件
     """
     if len(atoms1) != len(atoms2):
         return np.nan
@@ -67,316 +97,307 @@ def get_structures_distance(atoms1: Atoms, atoms2: Atoms) -> float:
     diff -= np.round(diff)
     return float(np.sqrt(np.sum(np.matmul(diff, cell1) ** 2)))
 
+def get_the_number_of_images(atoms_list:List[Atoms], 
+                             threshold:float=1.0e-6,
+                             n_period:int = 3,
+                             n_calc:int = 100) -> int:
+    '''
+    Get the number of NEB images, given a traj of ase NEB.
+    Args:
+        atoms_list: A list of Atoms object, load from an ASE NEB traj.
+        threshold: The threshold to take two structures as the same.
+        n_period: The number of period to determine the number of images.
+        n_calc: How many items will be scanned.
+    '''
+    if n_period < 2:
+        raise ValueError("n_period must be >= 3.")
+    atoms0 = atoms_list[0]
+    n = min(len(atoms_list), n_calc)
+    index = [0]
+    for i in range(1, n):
+        d = get_structures_distance(atoms1=atoms0, atoms2=atoms_list[i])
+        if d < threshold:
+            index.append(i)
+        if len(index) > n_period:
+            break 
+    else:
+        return -1 # 没办法确定image数，周期不够 
+    n_images = np.diff(index)
+    if np.all(n_images == n_images[0]):
+        return n_images[0]
+    else:
+        return -1 
 
-def detect_nimages(
-    frames: list[Atoms], tol: float = PERIOD_TOL
-) -> tuple[int | None, list[int]]:
-    """Infer the number of NEB images from a flattened ASE NEB trajectory.
-
-    ASE writes one frame per image per optimizer step, so the initial state
-    reappears every ``nimages`` frames. A candidate period is accepted only if
-    the initial state also reappears at multiples of it, which rejects most
-    coincidental matches of an intermediate image.
-
-    Returns ``(nimages, repeated_indices)``; ``nimages`` is ``None`` when the
-    period cannot be determined.
-    """
-    repeats: list[int] = []
-    for i in range(1, len(frames)):
-        distance = get_structures_distance(frames[0], frames[i])
-        if np.isfinite(distance) and distance < tol:
-            repeats.append(i)
-
-    repeat_set = set(repeats)
-    for period in repeats:
-        if period < 2 or len(frames) % period:
-            continue
-        nblocks = len(frames) // period
-        if nblocks < 2:
-            continue
-        # The initial state must recur at every multiple of the period.
-        if all(k * period in repeat_set for k in range(1, min(nblocks, 4))):
-            return period, repeats
-
-    return None, repeats
-
-
-def choose_indices(
-    n: int, k: int, rng: random.Random, method: str = "random"
-) -> list[int]:
-    """Choose at most ``k`` indices out of ``range(n)``, sorted and unique."""
-    k = min(max(k, 0), n)
-    if k == 0:
-        return []
-    if k == n:
-        return list(range(n))
-    if method == "uniform":
-        indices = np.unique(np.round(np.linspace(0, n - 1, k)).astype(int))
-        return [int(i) for i in indices]
-    return sorted(rng.sample(range(n), k))
+def mic_vector(a:Atoms, b:Atoms) -> np.ndarray:
+    df = np.asarray(b.get_scaled_positions()) - np.asarray(a.get_scaled_positions())
+    df -= np.round(df)
+    return df @ np.asarray(a.get_cell())
 
 
-def canonical_order(atoms: Atoms) -> np.ndarray:
-    """Indices that put one frame into a canonical element order.
-
-    Atoms are sorted by decreasing atomic number (heavy elements first), with a
-    stable sort so atoms of the same element keep their relative order.  This
-    is independent of the source order, hence frames with the same composition
-    always get the same element sequence.
-    """
-    return np.argsort(-atoms.numbers, kind="stable")
-
-
-def canonicalize_atoms(atoms: Atoms) -> Atoms:
-    """Return a reordered copy of ``atoms`` with a canonical element order.
-
-    Positions, species, per-atom arrays and constraints are permuted together
-    by ``Atoms.__getitem__``.  The calculator is dropped: trajectories are
-    written for DFT labelling, so MLFF energies/forces must not be kept.
-    """
-    order = canonical_order(atoms)
-    if np.array_equal(order, np.arange(len(atoms))):
-        return atoms
-
-    reordered = atoms[order]
-    symbols = atoms.get_chemical_symbols()
-    if reordered.get_chemical_symbols() != [symbols[i] for i in order]:
-        raise RuntimeError("Atom reordering did not permute the chemical symbols.")
-    if not np.array_equal(reordered.positions, atoms.positions[order]):
-        raise RuntimeError("Atom reordering did not permute the positions.")
-    return reordered
+def path_geometry(images: List[Atoms]) -> Dict[str, Any]:
+    
+    n = len(images)
+    if n < 2:
+        raise ValueError("a path needs at least 2 images")
+    vectors = [mic_vector(images[i], images[i + 1]) for i in range(n - 1)]
+    distances = np.array([float(np.linalg.norm(v)) for v in vectors], dtype=float)
+    cosines = []
+    for i in range(len(vectors) - 1):
+        a = vectors[i].ravel()
+        b = vectors[i + 1].ravel()
+        na = float(np.linalg.norm(a))
+        nb = float(np.linalg.norm(b))
+        if na < EPS or nb < EPS:
+            # A zero-length segment makes the local tangent undefined.
+            # Treat it as a fold; the stretch criterion also fires.
+            cosines.append(-1.0)
+        else:
+            cosines.append(float(np.dot(a, b) / (na * nb)))
+    cosines = np.array(cosines, dtype=float)
+    energies = np.array([a.get_potential_energy() for a in images])
+    return {
+        "distances": distances, # 相邻image 之间的距离
+        "cosines": cosines,     # i-1 → i 和 i → i+1 向量之间的cos 值，正常顺滑的路径应该接近于1
+        "energies": energies    # 每个image 的能量
+    }
 
 
-def clean_structure(
-    atoms: Atoms, source: str, image: int | None = None, step: int | None = None
-) -> Atoms:
-    """Drop MLFF results, reorder the atoms and attach provenance metadata.
+def calc_score(ref:dict, geo:dict):
+    '''
+    Compare the features of a NEB path with a reference. The first frame of NEB is usually chosen as ref.
+    '''
+    # 1. 比较相邻image之间的距离变化
+    n = len(ref["distances"])
+    if n != len(geo["distances"]):
+        raise ValueError("The length of distances are not the same in ref and geo.")
+    
+    # 如果优化后的NEB路径表现正常，geo的images之间的间距应该跟原来差不多。
+    # 如果路径发生扭曲，距离可能增大或变小。
+    log_ratio = np.log(geo["distances"]/(ref["distances"] + EPS))
+    stretch = np.max(np.abs(log_ratio))
 
-    The structure is written for DFT labelling, so the energy and forces of the
-    MLFF are removed. The MLFF energy is kept as ``mlff_energy`` for reference.
-    """
-    energy = None
-    if atoms.calc is not None:
-        energy = atoms.calc.results.get("energy")
+    a0 = np.max(ref["distances"]) / (np.min(ref["distances"]) + EPS)
+    a1 = np.max(geo["distances"]) / (np.min(geo["distances"]) + EPS)
+    a = a1 / a0 - 1.0 # 最长间距跟最小间距之间的比值，在优化前后的变化
 
-    atoms = canonicalize_atoms(atoms)
-    atoms.calc = None
+    # image 之间间距的总和变化了多少
+    d0_tot = np.sum(ref["distances"])
+    d1_tot = np.sum(geo["distances"])
+    arc_excess = max(0, d1_tot/d0_tot - 1.0)
 
-    if energy is not None and np.isfinite(energy):
-        atoms.info["mlff_energy"] = float(energy)
-    atoms.info["source"] = str(source)
-    if image is not None:
-        atoms.info["image"] = int(image)
-    if step is not None:
-        atoms.info["step"] = int(step)
-    return atoms
+    # image 之间的间距相对于均匀分布的偏离
+    p = np.linspace(0, 1, n+1)
+    p0 = np.cumsum(np.hstack((0.0, ref["distances"])))/d0_tot - p
+    p0 = np.max(np.abs(p0))
+    p1 = np.cumsum(np.hstack((0.0, geo["distances"])))/d1_tot - p
+    p1 = np.max(np.abs(p1))
+    p_score = max(0, p1 - p0)
 
+    c0 = np.min(ref["cosines"])
+    c1 = np.min(geo["cosines"])
+    fold_drop = max(0, c0 - c1) # c0接近于1，当路径发生弯折时，c1会小于1。
 
-def extract_opt(
-    frames: list[Atoms], args: argparse.Namespace, rng: random.Random
-) -> list[Atoms]:
-    nstruct = len(frames)
-    if nstruct < args.nstep_thres:
-        return []
+    return {
+        "stretch": float(stretch / CRITERIA["stretch"]["threshold"]),
+        "contrast": float(a / CRITERIA["contrast"]["threshold"]),
+        "fold": float(fold_drop / CRITERIA["fold"]["threshold"]),
+        "arc": float(arc_excess / CRITERIA["arc"]["threshold"]),
+        "progress": float(p_score / CRITERIA["progress"]["threshold"]),
+    }
 
-    k = min(args.n_extract, nstruct)
-    if k < args.n_extract:
-        LOG.warning(
-            "Only %d steps available; extracting %d instead of %d.",
-            nstruct,
-            k,
-            args.n_extract,
-        )
+parser = argparse.ArgumentParser(description="Check the trajectory of structure relaxation and NEB.")
 
-    result: list[Atoms] = []
-    for step in choose_indices(nstruct, k, rng, args.sample):
-        result.append(clean_structure(frames[step], args.traj, step=step))
-    return result
+parser.add_argument("-i", 
+                    "--input", 
+                    type=str, 
+                    required=True, 
+                    help="The path to a traj file.")
+parser.add_argument("--json", 
+                    type=str,
+                    required=True,
+                    help="The json file to save the analysis result. If the trajectory is normal, this file won't be written, a message is printed instead.")
 
+subparsers = parser.add_subparsers(dest='task', help='Task type, structure relaxation or NEB.')
 
-def extract_neb(
-    frames: list[Atoms], args: argparse.Namespace, rng: random.Random
-) -> list[Atoms] | None:
-    """Extract structures from an NEB trajectory; ``None`` means a broken input."""
-    nstruct = len(frames)
-    nimages = args.nimages
+opt_parser = subparsers.add_parser('opt', help='Structure relaxation')
 
-    if nimages is None:
-        nimages, repeats = detect_nimages(frames)
-        if nimages is None:
-            hint = ", ".join(str(i) for i in repeats[:8])
-            LOG.error(
-                "Cannot infer the number of NEB images from %s. Frames equal to the "
-                "initial state were found at indices: [%s]. If the path has images "
-                "that coincide with the initial state, pass --nimages explicitly.",
-                args.traj,
-                hint,
-            )
-            return None
-        if args.verbose:
-            LOG.info("Detected %d NEB images.", nimages)
+opt_parser.add_argument("--ads_indices",
+                        type=str,
+                        required=True,
+                        help="The atomic indices of adsorbate atoms, separated by comma, e.g., '11,12,13'.")
 
-    if nimages < 2:
-        LOG.error("--nimages must be >= 2 for an NEB trajectory (got %d).", nimages)
-        return None
-    if nstruct % nimages:
-        LOG.error(
-            "The trajectory has %d frames, which is not divisible by the %d NEB "
-            "images; it is probably truncated.",
-            nstruct,
-            nimages,
-        )
-        return None
+opt_parser.add_argument("--dz_threshold",
+                        type=float,
+                        default=1.0,
+                        help="The change threshold of z-coordinate of the adsorbate center. If exceeds this threshold during structure relaxation, we think the adsorbate has detached from the surface. Recommend 1.0.")
 
-    nsteps = nstruct // nimages
-    if nsteps < args.nstep_thres:
-        return []
-    if nimages < 3:
-        LOG.warning(
-            "The NEB path has only %d images (IS and FS); no intermediate image "
-            "can be extracted.",
-            nimages,
-        )
-        return []
+opt_parser.add_argument("-w", 
+                    "--window",
+                    type=int, 
+                    required=False, 
+                    default = 5,
+                    help="If the adsorbate detached, dissociated or combined keeps in '--window' steps, we take this as a real abnormal structure.")
 
-    k = min(args.n_extract, nsteps)
-    if k < args.n_extract:
-        LOG.warning(
-            "Only %d step(s) per image; extracting %d instead of %d.",
-            nsteps,
-            k,
-            args.n_extract,
-        )
+neb_parser = subparsers.add_parser('neb', help='NEB')
+neb_parser.add_argument("-w", 
+                    "--window",
+                    type=int, 
+                    required=False, 
+                    default = 5,
+                    help="If the distortion keeps in '--window' steps, we take this as a real distortion. Otherwise this is a transient distortion (the path distorts shortly, but recovers after several steps).")
 
-    result: list[Atoms] = []
-    for image in range(1, nimages - 1):
-        sub_traj = frames[image:nstruct:nimages]
-        for step in choose_indices(len(sub_traj), k, rng, args.sample):
-            result.append(
-                clean_structure(sub_traj[step], args.traj, image=image, step=step)
-            )
-    return result
+args = parser.parse_args()
+traj = read(args.input, index=':')
+if args.task == 'opt':
+    ads_indices = args.ads_indices.replace(' ', '')
+    ads_indices = list(map(int, ads_indices.split(',')))
+    dz_threshold = args.dz_threshold
+    win = args.window
 
+    center0_z = np.mean(traj[0].positions[ads_indices, 2])
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="Check the trajectory and extract structures if the trajectory "
-        "has too many ionic steps."
-    )
-    parser.add_argument(
-        "--traj",
-        type=str,
-        required=True,
-        help="Path to a *.traj file.",
-    )
-    parser.add_argument(
-        "-o",
-        "--outfile",
-        type=str,
-        required=True,
-        help="The name of extxyz file to save the extracted structures.",
-    )
-    parser.add_argument(
-        "--neb",
-        action="store_true",
-        help="If this *.traj file is generated by an NEB job.",
-    )
-    parser.add_argument(
-        "--nimages",
-        type=int,
-        default=None,
-        help="Number of NEB images, including IS and FS. Only used with --neb. "
-        "Inferred from repeated frames when omitted.",
-    )
-    parser.add_argument(
-        "--nstep_thres",
-        type=int,
-        default=100,
-        help="If the number of steps in the trajectory is not smaller than this "
-        "value, structures are extracted from it. Default 100.",
-    )
-    parser.add_argument(
-        "-n",
-        "--n_extract",
-        type=int,
-        default=3,
-        help="Number of structures to extract. For NEB this is the number per "
-        "intermediate image; the two end points (IS and FS) are ignored. Default 3.",
-    )
-    parser.add_argument(
-        "-s",
-        "--sample",
-        choices=("random", "uniform"),
-        default="random",
-        help="How structures are picked: 'random' (default) or 'uniform' "
-        "(evenly spaced over the trajectory, always including the last step).",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=42,
-        help="Random seed used by --sample random. Default 42, so runs are reproducible.",
-    )
-    parser.add_argument(
-        "-v",
-        "--verbose",
-        action="store_true",
-        help="Print progress information.",
-    )
-    return parser
+    neighbor0 = dict()
+    nl = NeighborList(cutoffs=natural_cutoffs(traj[0]), self_interaction=False, bothways=True)
+    nl.update(traj[0])
+    for i in ads_indices:
+        idx, offset = nl.get_neighbors(i)
+        neighbor0[i] = np.sort([j for j in idx if j in ads_indices])
 
+    center_z_list = [center0_z]
+    neighbor_changed_flag = [False]
+    for i in range(1, len(traj)):
+        center_z_list.append(np.mean(traj[i].positions[ads_indices, 2]))
+        nl.update(traj[i])
+        for k in ads_indices:
+            idx, offset = nl.get_neighbors(k)
+            if not np.all(neighbor0[k] == np.sort([j for j in idx if j in ads_indices])):
+                neighbor_changed_flag.append(True)
+                break
+        else:
+            neighbor_changed_flag.append(False)
+            
+    center_z_list = np.array(center_z_list)
+    center_z_change = (center_z_list - center_z_list[0]) > dz_threshold
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    n = len(center_z_change)
 
-    logging.basicConfig(
-        level=logging.INFO if args.verbose else logging.WARNING,
-        format="%(levelname)s: %(message)s",
-    )
+    zchange_log = [] 
+    i = 0
+    while i < n - win:
+        if center_z_change[i]:
+            if not np.all(center_z_change[i:(i+win)]):
+                zchange_log.append((False, i, None))
+                i += 1
+            else:
+                j = i + 1
+                while j < n and center_z_change[j]:
+                    j += 1
+                zchange_log.append((True, i, j-i))
+                i = j
+        else:
+            i += 1
+        
 
-    if args.n_extract < 1:
-        parser.error("--n_extract must be >= 1")
-    if args.nstep_thres < 0:
-        parser.error("--nstep_thres must be >= 0")
-    if args.nimages is not None:
-        if not args.neb:
-            parser.error("--nimages is only valid together with --neb")
-        if args.nimages < 2:
-            parser.error("--nimages must be >= 2")
+    neighbor_changed_flag = np.array(neighbor_changed_flag, dtype=bool)
+    neigh_log = []
+    i = 0
+    while i < n - win:
+        if neighbor_changed_flag[i]:
+            if not np.all(neighbor_changed_flag[i:(i+win)]):
+                neigh_log.append((False, i, None))
+                i += 1
+            else:
+                j = i + 1
+                while j < n and neighbor_changed_flag[j]:
+                    j += 1
+                neigh_log.append((True, i, j-i))
+                i = j
+        else:
+            i += 1
+        
 
-    try:
-        frames = read(args.traj, index=":")
-    except Exception as exc:
-        LOG.error("Cannot read trajectory %s: %s", args.traj, exc)
-        return 1
+    output = dict()
+    output["detaching"] = []
+    for flag, idx, n in zchange_log:
+        output["detaching"].append({"persistent": flag, "starting_index":idx, "steps_span": n})
+    output["connection_change"] = []
+    for flag, idx, n in neigh_log:
+        output["connection_change"].append({"persistent": flag, "starting_index":idx, "steps_span": n})
 
-    if isinstance(frames, Atoms):
-        frames = [frames]
-    if not frames:
-        LOG.error("Trajectory %s contains no frames.", args.traj)
-        return 1
+    if len( output["detaching"] ) == 0 and len(output["connection_change"]) == 0:
+        print("The trajectory is normal, no json file is written.")
+        exit(0)
+    with open(args.json, mode='w') as f:
+        print(f"The information of relaxation trajectory analysis is written to {args.json}")
+        json.dump(output, f, indent=2)
+else:
+    win = args.window
 
-    rng = random.Random(args.seed)
-    result = (
-        extract_neb(frames, args, rng) if args.neb else extract_opt(frames, args, rng)
-    )
+    n_frames_tot = len(traj)
+    nimage = get_the_number_of_images(traj)
 
-    if result is None:
-        return 1
-    if not result:
-        print("No structures are extracted.")
-        return 0
+    if nimage == -1:
+        print("ERROR: Cannot determine the number of images from the traj.")
+        exit(1)
+    
+    neb_pathes_list = []
+    for i in range(0, n_frames_tot, nimage):
+        if i+nimage >= n_frames_tot:
+            break 
+        neb_pathes_list.append(traj[i:(i+nimage)])
+    n_neb_frames = len(neb_pathes_list)
 
-    try:
-        write(args.outfile, result, format="extxyz")
-    except Exception as exc:
-        LOG.error("Cannot write %s: %s", args.outfile, exc)
-        return 1
+    if n_neb_frames < win:
+        print("ERROR: The length of NEB trajectory is too short, can't detect the distortion.")
+        exit(1)
 
-    print(f"{len(result)} structures are extracted and saved to {args.outfile}.")
-    return 0
+    distorted = []
+    pdi_list = []
+    ref_geo = path_geometry(neb_pathes_list[0])
+    
+    for i in range(1, n_neb_frames):
+        geo = path_geometry(neb_pathes_list[i])
+        score = calc_score(ref_geo, geo)
+        path_distortion_index = max(score.values()) 
+        pdi_list.append(path_distortion_index)
+        if path_distortion_index > 1:
+            distorted.append(True)
+        else:
+            distorted.append(False)
 
+    distorted = np.array(distorted, dtype=bool)
+    n = len(distorted)
+    distortion_log = [] 
+    i = 0
+    while i < n - win:
+        if distorted[i]:
+            if not np.all(distorted[i:(i+win)]):
+                distortion_log.append({
+                    "pdi": pdi_list[i],
+                    "persistent": False,
+                    "starting_index":i+1, 
+                    "steps_span": None
+                })
+                i += 1
+            else:
+                j = i + 1
+                while j < n and distorted[j]:
+                    j += 1
+                distortion_log.append({
+                                    "pdi": np.max(pdi_list[i:j]),
+                                    "persistent": True,
+                                    "starting_index":i+1, 
+                                    "steps_span": j-i
+                                })
+                i = j
+        else:
+            i += 1
+        
 
-if __name__ == "__main__":
-    sys.exit(main())
+    if len(distortion_log) == 0:
+        print("The trajectory is normal, no json file is written.")
+        exit(0)
+
+    with open(args.json, mode='w') as f:
+        print(f"The information of NEB path distortion is written to {args.json}")
+        json.dump(distortion_log, f, indent=2)

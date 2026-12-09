@@ -14,7 +14,7 @@ metadata:
 
 # Transition state search skill
 
-Transition state (TS) is the first order saddle point on the potential energy surface (PES) which connects two local minimums, initial and final states (IS and FS). The correct transition state structure should have only one imaginary vibration mode along the reaction coordinate. There are mainly two methods to locate the TS on the PES, PES interpolation and PES walking. PES interpolation such as NEB builds an initial minimum energy path (MEP) between IS and FS, then optimizes this path to find the real MEP, the highest points of MEP is the TS. PES walking methods such as Dimer needs an initial guess of TS, optimize this structure while keeping curvature along reaction coordinate negative. This document explains the basic steps for transition state optimization using VASP and ASE.
+Transition state (TS) is the first order saddle point on the potential energy surface (PES) which connects two local minimums, initial and final states (IS and FS). The correct transition state structure should have only one imaginary vibration mode along the reaction coordinate. There are mainly two methods to locate the TS on the PES, PES interpolation and PES walking. PES interpolation such as NEB builds an initial minimum energy path (MEP) between IS and FS, then optimizes this path to find the real MEP, the highest point of MEP is the TS. PES walking methods such as Dimer needs an initial guess of TS, optimize this structure while keeping curvature along reaction coordinate negative. This document explains the basic steps for transition state optimization using VASP and ASE.
 
 NOTE: To perform NEB or Dimer calculation, VASP should be compiled with VTST. To check if VTST is installed, run 
 ```
@@ -40,7 +40,7 @@ Follow the steps below to run a NEB calculation:
     ```
     This will generate a series of `0x` dirs for VASP NEB calculation, you can also use `--extxyz` option to save NEB path in an `extxyz` file. Use `-h` to get all the help messages.
 
-    For VASP NEB, a balance must be considered between computational efficiency and the convergence of NEB. For good convergence, the spacing between images should generally be within 0.5, but too many images can significantly increase computational workload. Considering various factors, the number of images should generally not exceed 8. If you use ASE with force field, the number of images can be large as force field is very fast.
+    For VASP NEB, a balance must be considered between computational efficiency and the convergence of NEB. For good convergence, the spacing between images should generally be within 0.5, but too many images can significantly increase computational workload. Considering various factors, the number of images should generally not exceed 8. If you use ASE with MLFF, the number of images can be large as MLFF is very fast.
 
     
 4. Relax the NEB path:
@@ -70,7 +70,6 @@ Follow the steps below to run a NEB calculation:
     optimizer.run(fmax=0.1, steps=50)
     write("result.extxyz", neb.images, format="extxyz")
     ```
-    `run_ase_neb_with_dpa.py` in cat-mlff skill is a convenient script which runs neb by DPA force field. See the cat-mlff skill for more details.
 
 ## Parameter setting of NEB
 
@@ -138,43 +137,100 @@ neb2 = NEB(neb.images, k=0.1, method='improvedtangent', climb=True)
 optimizer2 = FIRE(neb2, maxstep=0.1, trajectory=f"{name}_neb.traj", logfile=f"{name}_neb.log")
 optimizer2.run(fmax=0.07, steps=500)
 ```
+## Dimer
 
-## Practical wisdom for VASP
-
-### The complexity of the system
-If a NEB calculation satisfies the following 3 conditions, we consider it simple. For simple systems, use `IBRION=1`. 
-- The number of intermediate images are small, e.g. <=4.
-- The surface of the catalyst is flat, for example, fcc(111), hcp(0001).
-- The number of adsorbate atoms are small, e.g. <= 5. Examples are CH4 + 2* <-> CH3* + H*, CO2 + 2* <-> CO* + H*, * is the adsorption site.
-
-If the distance between IS and FS is large, but due to computational cost, you cannot insert enough images such that the spacing between them is less than 0.5, then you will need preconverge technique. 
-
-### Select new IS and FS, Re-interpolation
-
-For complex systems, due to the presence of many local minima, the NEB path is prone to distortion during the optimization process, making it impossible for the force to decrease. In this case, find the image with the highest energy on the NEB path (set as i), and use i-1 and i+1 as the new IS and FS for interpolation, even if i-1 and i+1 are not at energy minima. By re-interpolation, the spacing between images will be much smaller and NEB converges more easily.
-
-### How to handle IS and FS drift.
-After relaxation, adsorbate may drift away from their initial position, this will result in a large IS-FS distance and usually make NEB difficult to converge. There are two main reasons for position drift: the interaction of periodic images and the complex surface morphology. For example, if you calculate NEB of "CH + O <-> CHO" on a 2×2 surface, CH* or O* may be attracted by their periodic images. This makes the distance between CH* and O* in the same cell is larger than the distance of between CH*(O*) and O*(CH*) in a periodic image. The IS-FS distance is significantly larger in this cases, and NEB is hard to converge due to periodic images interaction. Another example is Fe(211), a rugged and uneven surface, you cannot predict the stable adsorption site in advance. The distance between IS and FS on this surface is usually large, because you cannot easily control them by adjusting the initial position of adsorbates. To handle these problems, we suggest to use a large surface (at least 3×3) to avoid interaction and make dense NEB interpolation (the distance between NEB images is at least 0.5). We also usually need to manually adjust the structure to build NEB path. For example, manually move the co-adsorbed adsorbates closer to each other on the surface and generate several NEB images in this process. When the distance between IS and FS are sufficiently small (e.g.), when can use linear NEB interpolation to generate the remaining NEB images.
-
-**TIPS: How to move atoms programmatically.** It's difficult to adjust atom positions without viewing the 3D structure. In this case, we can use a virtual potential function combined with structure relaxation to do this job. If you want to move two atom groups closer, you can add a LJ potential between them. For unrelated atoms (e.g. surface atoms), fix their positions and add a hard wall potential between them and moving atoms, to prevent the moving atoms from falling in to them. "references/code-snippet.txt" contains some example code snippets maybe useful.
-
-
-
-## Dimer (for VASP only)
-
-Dimer needs a initial guess of TS and a `MODECAR` which contains the vibration mode of TS along reaction coordinate. These inputs are usually generated from the results of a NEB calculation. Use `scripts/neb2dim.py` to do this:
+### VASP
+Dimer needs a initial guess of TS and a `MODECAR` which contains the vibration mode of TS along reaction coordinate. These inputs are usually generated from the results of a NEB calculation. Firstly use `scripts/neb_reinterpolation_todim.py` to inspect the NEB results to see if NEB path is distorted near the TS structure:
 ```bash
-# cd path_to_neb_results
-python3 neb2dim.py -o dim_input
+python3 neb_reinterpolation_todim.py \
+    -i ./neb \
+    --task inspection \
+    --ads_indices "indices..."
 ```
-This will generate a `dim_input` dir containing all the inputs of a dimer calculation.
+`-i` set the path to VASP NEB calculation directory. `--task` set the task type, "inspection" means inspect the NEB path. `--ads_indices` set the atomic indices of adsorbate atoms, this arg is required to calculate reaction coordinates, RC, (see -h for details). This script will print something like 
+```text
+90 NEB frames.
 
-The computational cost of dimer is more lower than NEB, but it also fails easily because there are no constraints of NEB path, the dimer may drift away from the real TS. Use dimer only if the NEB path is already close to MEP, e.g. the force along NEB path is smaller than 0.5 eV/A. Use `scripts/nebef.py` to get the max force on the images.
-```bash
-# cd path_to_neb_results
-python3 nebef.py
+|image index|reaction coordinate|energy|max perpendicular force|
+|---|---|---|---|
+|0|0.000|0.000|0.082|
+|1|0.055|0.982|9.053|
+|2|0.041|0.531|0.402|
+|3|0.501|0.467|1.496|
+|4|0.579|-0.375|0.240|
+|5|0.794|-0.369|0.249|
+|6|1.000|-1.112|0.079|
+
+Candidate TS recommendation
+---------------------------
+  image index        : 3
+  reaction coordinate: 0.501
+  RC step            : +0.460  (2.8 x uniform step 0.167)
+  relative energy    : 0.467 eV
+  local barrier      : +0.389 eV above the neighbour mean
+  max perp. force    : 1.496
+  TS score           : 3.131  (jump 2.760 + 2.0 x barrier 0.186)
+  note: the jump into image 1 (dRC=+0.055) is rejected: Fperp=9.053 > 2.000.
+  note: image 1 has the highest energy (E=0.982 eV) but is not a valid TS candidate (Fperp=9.053).
+  note: path distortion detected: sharp turns at images 4.
 ```
-The output contains 4 columns: index of image, max force, DFT energy and relative energy.
+It will recommend an image index as TS structure. If NEB path is distorted (as the "note" says), this recommended TS is more reasonable than the highest point of spline interpolation of the NEB path.
+
+Then generate the TS structure and MODECAR:
+```bash
+python3 neb_reinterpolation_todim.py -i ./neb \
+        --task todim \
+        --ads_indices "indices..." \
+        --save_name dim
+```
+`todim` means convert NEB results to dimer inputs. If the reaction type is not supported by this script, you cannot use `--ads_indices` to calculate RC, then script will fallback to legacy spline interpolation method. The script will generate two files with "<save_name>" suffix, POSCAR_<save_name> containing the initial TS structure, MODECAR_<save_name> containing the eigenmode of TS.
+
+VASP dimer params:
+```
+# Dimer converges slowly, need more steps
+NSW = 300
+# Dimer method
+ICHAIN = 2
+# Use CG optimizer, recommend
+IOPT = 2
+IBRION = 3
+POTIM  = 0.0
+# Dimer need accurate force
+EDIFF  = 1.0e-7
+```
+The computational cost of dimer is more lower than NEB, but it also fails easily because there are no constraints of NEB path, the dimer may drift away from the real TS. Dimer can only be used as an auxiliary method of NEB.
+
+### ASE
+
+`-i` option of `neb_reinterpolation_todim.py` can also be an ASE traj file. You can use `neb_reinterpolation_todim.py` to generate TS initial guess and MODECAR from an ASE NEB traj file.
+```python
+from ase.mep import DimerControl, MinModeAtoms, MinModeTranslate
+# atoms is an initial guess of TS structure.
+atoms.calc = ...
+fmax = 0.1
+# Dimer needs more steps to converge
+nsteps = 300
+# mask is a list of bool values, it determines
+# which atoms can move when find the eigenmodes.
+mask = [True, False, ...]
+# eigenmode should be a N*3 array, N is the number
+# of atoms, representing the lowest eigenmode of TS
+# If omitted, it is computed by DimerControl
+eigenmode = np.loadtxt("MODECAR")
+d_control = DimerControl(logfile="dimer.log", mask=mask)
+d_atoms = MinModeAtoms(atoms, d_control, eigenmodes=[eigenmode])
+dim_rlx = MinModeTranslate(d_atoms, trajectory="dimer.traj", logfile="dimer_relax.log")
+dim_rlx.run(fmax=fmax, steps=nsteps)
+```
+
+## Find TS by scanning PES
+A brute-force but effective method is PES scanning, for simple reactions such as one bond formation or breaking, we can fix the bond length and run restricted structure relaxation. 
+```python
+from ase.constraints import FixBondLength
+c = FixBondLength(0, 1)
+atoms.set_constraint(c)
+```
+Run a series of such calculations, the structure with the highest enery is the candidate TS structure. Then we can make NEB interpolation between TS and its adjacent structures and run NEB.
 
 ## Frequency Analysis
 
@@ -214,15 +270,44 @@ python3 get_virb_free_energy.py --outcar OUTCAR -t 300
 python3 get_virb_free_energy.py --outcar OUTCAR -t 300 --isotope "(20,2.0), (21, 2.0)"
 ```
 
+## How to deal with a failed NEB
+NEB is VERY easily to fail, common failure modes and causes are:
+
+- To few NEB images, the spacing between NEB images are too large.
+- To much NEB images, NEB path may distort easily.
+- There are too many local minimums on NEB path, NEB images are trapped in these local minimums and make NEB path distort.
+- The images are constrained by spring force, the force on NEB path can't drop although the NEB path isn't distorted.
+
+Below are some methods you can follow to retry a failed NEB.
+1. **Re-interpolation**: Because the only useful structure on NEB path is the TS, as long as IS and FS are on the hill ridge of the saddle area, it's OK even if IS and FS are not in the local minimum. When the force of a NEB path can't drop, we firstly determine the TS structure on the NEB path, then select a new IS and FS (usually the adjacent images of the TS) and make interpolation between new IS-TS and TS-new FS. In this way, the distance between IS and FS become shorter and the number of NEB images become less, NEB may converge more easily. Use `neb_reinterpolation_todim.py` to get the candidate TS structure on the NEB path.
+    ```bash
+    python3 neb_reinterpolation_todim.py \
+         -i neb_results.traj \
+         --task inspection --ads "36,37"
+    ```
+    Suppose image index of TS is 3, we can use 2 as new IS, 4 as new FS and build a new NEB path with the newly selected IS, TS and FS.
+    ```bash
+    python3 neb_reinterpolation_todim.py \
+    -i neb_results.traj \
+    --task re-interpolation \
+    --save_name re-inter \
+    --image_indices "2,3,4"
+    ```
+    This will generate an extxyz file, containing the new NEB path, run NEB on this shorter path.
+    
+2. **Adjust the IS or FS structure**. Take NEB of reaction "CH <-> C + H" as an example. In the standard FS structure, C and H should be in the relative position of their second nearest neighbors. If they are in the first nearest neighbor, they will be combined during relaxation, while if they are more far apart, there will be extra diffusion barriers and local minimums in the NEB path, these will cause NEB path distortion and make NEB fail. And this is the second (and most tedious solution), adjust the IS and FS structure to make the distance between IS and FS shorter.
+3. **Use Dimer**: Sometimes NEB cannot converge because the images are constrained by the spring force. In this case, we should use dimer method by using the result of NEB as starting point. Dimer is sensitive to the initial guess of TS structure and eigen mode, these two inputs should be selected carefully.
+4. **Scan the PES**: We can also use the brute-force PES scanning method. For example, to get the TS of reaction N2 → N + N, we can run restricted structure relaxations in which N-N bond is fixed with different lengths. Suppose we run 5 calculations, with N-N bond lengths `[1.0, 2.0, 3.0, 4.0, 5.0]`, and 3.0 is at the highest point. Then we can use 2.0 as IS, 3.0 as TS, 4.0 and FS, make NEB interpolation between them and run NEB.
+
+
 ## Scripts
 
 Below are the related scripts in `scripts` dir. Run these scripts without parameters or with `-h` to get the helps.
 
 | Name | Purpose |
 | ---- | ---- |
-| neb2dim.py | Convert the results of NEB to the inputs of Dimer calculation |
+|neb_reinterpolation_todim.py | Check if the NEB path is distorted and recommend a TS structure; given newly selected IS, TS and FS, make interpolation; Convert NEB results to dimer inputs. |
 |neb_make.py | Interpolate between IS and FS, generate an initial NEB path|
-|nebef.py | Print the result of max force, energy and relative energy of NEB images|
 |fix_slab_atoms.py| Fix the slabs atoms for frequency analysis|
 |get_virb_free_energy.py|Calculate vibration free energy from the OUTCAR of  frequency analysis|
 |get_virb_mode.py|Print the wavenums of vibration mode and extract a specific vibration mode|
@@ -232,4 +317,3 @@ Below are the related scripts in `scripts` dir. Run these scripts without parame
 | Name | Purpose|
 | ---- | ---- |
 |job_submission.md| File template for job submission, only for StepNode |
-|code-snippet.txt|Example code snippets about programmatically adjust the structures|

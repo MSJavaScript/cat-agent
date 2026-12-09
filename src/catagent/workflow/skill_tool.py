@@ -135,7 +135,13 @@ def init_load_skill_from_fs(model:BaseChatModel):
             f"Skill full text:\n\n {content}"
         ))
 
-        response:SkillSummaryOutput = model.with_structured_output(SkillSummaryOutput).invoke(input={"messages": [message]})
+        for _ in range(3):
+            try:
+                response:SkillSummaryOutput = model.with_structured_output(SkillSummaryOutput).invoke(input={"messages": [message]})
+                response = SkillSummaryOutput.model_validate(response)
+            except Exception as e:
+                pass 
+        
         
         references_artifacts = []
         scripts_artifacts = []
@@ -144,7 +150,7 @@ def init_load_skill_from_fs(model:BaseChatModel):
         for basename, fullname in zip(scripts_basename, scripts):
             scripts_artifacts.append(SkillArtifact(path=fullname, purpose=response.script_purposes[basename]))
 
-        skill_content = SkillMetadata(name=response.name,
+        skill_content = SkillMetadata(name=f"user:{response.name}",
                                      path=path,
                                      summary=response.summary,
                                      references=references_artifacts,
@@ -153,7 +159,7 @@ def init_load_skill_from_fs(model:BaseChatModel):
             "loaded_skills": {response.name: skill_content},
             "messages": [
                 ToolMessage(
-                    content=f"Skill {path} is loaded into agent state, with key {response.name}.",
+                    content=f"Skill {path} is loaded into agent state, with key {skill_content['name']}.",
                     tool_call_id=runtime.tool_call_id,
                     name="load_skill_from_filesystem"
                 )

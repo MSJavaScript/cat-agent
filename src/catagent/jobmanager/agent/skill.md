@@ -199,39 +199,52 @@ You need to select a queue partition on slurm provider, usually every node on a 
 
 **Important**: Unless otherwise specified, the computing nodes on Slurm platform are exclusive. That is, if a node has 64 cores but only 1 core is used for running a job, no other jobs can be submitted on that node until the job ends, and the billing will be based on 64 cores. To avoid waste, multiple small jobs can be run simultaneously on a node.
 
-Suppose there are 32 cores in a node, and you have 8 mini workload jobs in dirs `calc_0` to `calc_7`. Then you should write `run.sh` as the following:
-
+A `run.sh` template of run multiple jobs:
 ```bash
-for((i=0;i<=6;++i))
+if [[ -n "${SLURM_CPUS_ON_NODE:-}" ]]; then
+    AVAILABLE_CPUS="$SLURM_CPUS_ON_NODE"
+elif [[ -n "${SLURM_JOB_CPUS_PER_NODE:-}" ]]; then
+    AVAILABLE_CPUS=$(echo "$SLURM_JOB_CPUS_PER_NODE" | sed 's/(.*//')
+else
+    AVAILABLE_CPUS=$(lscpu -p=CPU | grep -v '^#' | wc -l)
+fi
+
+# Suppose the machine has 32 CPU cores, we run 4 jobs at the sametime
+# each job uses 8 cores.
+np=8         # MPI processes per single-point job
+njobs=4      # number of jobs run simultaneously (2 * 16 = 32 cores)
+PLANNED_PROCS=$((np*njobs))
+
+if [ ${PLANNED_PROCS} -gt ${AVAILABLE_CPUS} ]
+then
+    echo "ERROR: The machine has ${AVAILABLE_CPUS} CPUs, but job used ${PLANNED_PROCS}."
+    exit 1
+fi
+
+i=0
+for d in sp_*/
 do
-    # use 8 cores to run a mini workload job, 
-    # & is required to make vasp run in the background
-    cd calc_${i}
-    mpirun -n 8 vasp_std > vasp.stdout & 
-    cd ..
-
-    # or (cd calc_${i} && mpirun -n 8 vasp_std > vasp.stdout) &
-
-    sleep 5.0 # Add sleep here to wait shortly
-    if [ ${i} -eq 3 ]
-    then
-        # Because there are 32 cores, 4 jobs already use all the cores
-        # We should wait there to let all the jobs complete
-        wait 
+    d=${d%/}
+    [ -d "${d}" ] || continue
+    ( cd ${d} && mpirun -n ${np} vasp_std > vasp.stdout 2>&1 ) &
+    i=$((i+1))
+    if [ $((i % njobs)) -eq 0 ]; then
+        wait
     fi
+    sleep 2.0
 done
-cd calc_7
-# But don't add & here, or the script will exit and job will be killed
-mpirun -n 8 vasp_std > vasp.stdout
-cd ..
-# or you can add a `wait` here.
-# wait
+wait # Add a wait here, to wait all the background jobs finish.
+echo "All VASP single-point jobs finished."
 ```
 
+
 ### Precautions
-- Never use more cores than the total number of CPU cores of a machine, this directly makes all the processes get stuck and the job may never finish. Think twice before you add a "&" after a command.
-- Make sure fully use all the available cores. If a machine has N cores, use them as much as possible, unless the job is tiny and too much cores will reduce the parallel efficiency.
 - Most platforms limit the total number of submitted jobs, it is recommended to group jobs into no more than 30 groups. Try to use machines with more cores to run multiple tasks simultaneously to reduce waiting time.
+- Make sure fully use all the available cores. If a machine has N cores, use them as much as possible, unless the job is tiny and too much cores will reduce the parallel efficiency.
+- For CPU jobs, double check the following:
+    - How many CPU cores are there in the machine or partition ?
+    - In `run.sh`, if multiple jobs run simultaneously, how many cores will they use ? Will it exceed the total number of available CPU cores (this directly makes all the processes get stuck and the job may never finish) ?
+    - Think twice before you add a "&" after a command. 
 
 ## Bash Usage Tips
 

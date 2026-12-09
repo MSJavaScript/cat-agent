@@ -10,13 +10,25 @@ metadata:
 
 # Build simple structures with ase and pymatgen 
 
+## Overview 
 Main rule of structure building: 
 1. Atoms shouldn't crowd together. `ase.data` provides a  `covalent_radii` dict containing the covalent radii of atoms. The sum of the covalent radii of two atoms is a good reference for the reasonable distance between atoms.
 2. Molecules shouldn't dissociate in vacuum, they only dissociate on a site of catalyst.
-3. For NEB task, the atomic indices must be matched and orientation of fragments must be aligned. For example, for reaction "CH3 + CH2 <-> CH3CH2", if the indices are not matched or C-C atoms are not aligned, NEB interpolation will result in a very atom-crowded and twisted NEB path, NEB will never converge.
-4. Except the mandatory requirements mentioned above, it's OK if the initial structure is not precisely physical. For example, it's not necessary to require CO2 adsorbs on surface with a bent configuration; it's also OK if the water layer you build dose not have a well-defined hydrogen bond network. As long as the structure satisfies 1,2 and 3, subsequent DFT or MLFF structure relaxation will guide to the structure to reasonable configuration. It's very usual to build a structure step by step. For example, when building a electrochemical interface, we firstly build a surface and put 10~20 H2O molecules above the surface. The orientations of these H2O molecules are not important, just randomly and evenly place them above the slab. Then we perform a quick relaxation by MLFF or cheap DFT (small ENCUT, loose EDIFF and EDIFFG, gamma only KPOINTS). 
+3. For NEB task, the atomic indices must be matched and orientation of fragments must be aligned. If not, NEB interpolation will produce a atom-crowded and twisted NEB path, NEB will never converge (See tools in "stepnode-tools" skill, they directly generate non-crowded, atomic indices matched and fragments orientation aligned IS and FS).
 
-NOTE: For structure building, also see the "structure_building_tools" collection of StepNode in "stepnode-tools" skill. Tools in this collection directly generate non-crowded and IS-FS atomic indices matched, orientation aligned structures. They can be directly use in calculation.
+Structure building is not a mathematically strict problem. In most cases, it is correlated with the scientific problem we are study, it is a progressive process instead of oneshot task. Below are two typical cases:
+
+**A. Build IS and FS for the reaction NH3<->NH2+H on Fe(111) surface**: Fe(111) is very rugged, it's hard to determine the binding sites only by structure geometry. More importantly, even if you find geometrically *reasonable* sites and put NH3 and co-adsorbed NH2+H on them, these adsorbates will drift from their initial position during DFT or MLFF relaxation, making your previous effort meaningless. Because we can't control the position of adsorbates in advance, the actual distance between IS and FS may be large after relaxation, this further increases the difficulty of subsequent NEB calculation.
+
+**B. Build IS and FS for acidic Volmer reaction on Pt(111) surface**: This difficulty comes from the water layer. We need to carefully place the H2O molecules and ensure there is a *nice* proton transfer chain formed by 2 or 3 H2O molecules, so that the proton in a $H_3O^{+}$ can be transfered to the surface, and the whole hydrogen bond network won't change too much during this process. HOWEVER, if you write a script to handle all of these, you are overcomplicating this problem. And again, your effort maybe meaningless, because you build the structure without energy and force information, the water layer will reorganized in subsequent DFT relaxation.
+
+The solution to these problems is: Structure building should be combined with DFT or MLFF. Firstly build a rough initial structure (as long as it satisfies some basic requirements, such as 1,2,3 mentioned above) and let DFT or MLFF structure relaxation to relax the structure to reasonable configuration. Then revise the structure, adjust the positions of critical molecules and adsorbates.
+
+**For A**: Put NH3 and co-adsorbed NH2+H on Fe(111), ensure there is not atom overlapping, atomic indices are matched, position of NH3 and NH2+H are aligned (e.g, N atoms in NH3 and NH2 should be placed in close positions, otherwise NEB path is distorted) and the distance bewteen NH2 and H are large enough so that they won't combine in relaxation. Then relax IS and FS by DFT. The distance between IS and FS maybe very large, if there are possible stable sites which draw closer their distance, move the positions of adsorbates and try again. If not, or the distance is still large, then go directly to NEB interpolation. To get the TS structure, you may try re-interpolation, convert NEB results to dimer or scan the bond length of N-H by restricted structural optimization (see "ts-search" skill). 
+
+**For B**: The fastest way is, forget the hydrogen bond network at the beginning. Use a large Pt(111) surface, at least 4×4, to reduce the hydrogen bond distortion resulting from the mismatch between slab lattice and water layer. Put H2O molecules evenly above the surface and add a extra H to a H2O to form $H_3O^{+}$, don't care about the orientations of H2O, just ensure no overlapping. Proton transfer chain in the same water layer usually cause smaller hydrogen bond distortion, so we'd better to make H2O molecules form a monolayer. Directly relax this structure by a cheap DFT (e.g. ENCUT = 350, EDIFF = 1.0e-4, EDIFFG = -0.1, Gamma only KPOINTS). After relaxation, find an appropriate H2O chain to build the FS. 
+
+In short, for real and complex scenarios, we should build structure with the help of DFT, MLFF or even human-in-the-loop. 
 
 Below are basic usage of `ase` and `pymatgen` on structure building.
 ## Structure format conversion
@@ -69,6 +81,27 @@ python3 conv_prim.py --conv POSCAR -o POSCAR_prim
 # Conver primitive cell to conventional cell
 python3 conv_prim.py --prim structure.cif -o conv.cif
 ```
+
+If material project apikey is provided
+```python
+from mp_api.client import MPRester
+fields = ["nsites", 
+          "material_id", 
+          "structure", 
+          "formation_energy_per_atom", 
+          "energy_above_hull", 
+          "ordering", 
+          "total_magnetization", 
+          "band_gap", 
+          "symmetry", 
+          "formula_pretty"]
+with MPRester(api_key) as mpr:
+    docs = mpr.materials.summary.search(
+      material_ids = material_ids, fields=fields)
+    docs = mpr.materials.summary.search(
+      formula = formula, fields=fields)
+```
+
 ## Slab (surface)
 Use `scripts/build_slab.py` to build a surface/slab.
 ```bash

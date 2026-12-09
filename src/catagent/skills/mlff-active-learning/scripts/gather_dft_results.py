@@ -338,9 +338,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--min_dist",
         type=float,
-        default=0.1,
+        default=0.05,
         help="Two structures closer than this value (in the unit of --metric) are "
-        "considered identical. Default 0.1.",
+        "considered identical. Default 0.05.",
     )
     parser.add_argument(
         "--metric",
