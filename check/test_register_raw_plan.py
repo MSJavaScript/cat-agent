@@ -61,6 +61,27 @@ PLAN_2 = RawPlan(
     topology=[(0, 0)],
 )
 
+# Companion plans for the case reported in case5: replacing one old step by a
+# small new branch must not attach the old predecessor to every new branch.
+PLAN_BRANCH_0 = RawPlan(
+    steps=[
+        raw_step("branch_root", "Create the shared input."),
+        raw_step("branch_left", "Run the left branch."),
+        raw_step("branch_right", "Run the right branch."),
+        raw_step("branch_join", "Join both branches."),
+    ],
+    topology=[(0, 1), (0, 2), (1, 3), (2, 3)],
+)
+# 0 -> 1 and 0 -> 2, with old step 1 replaced by {0, 1} and old step 2 by {2}.
+PLAN_BRANCH_1 = RawPlan(
+    steps=[
+        raw_step("branch_left_v2", "Run the revised left branch."),
+        raw_step("branch_left_v3", "Continue the revised left branch."),
+        raw_step("branch_right_v2", "Run the revised right branch."),
+    ],
+    topology=[(0, 1), (0, 2)],
+)
+
 
 def check(condition: bool, message: str) -> None:
     if not condition:
@@ -170,17 +191,18 @@ async def main() -> None:
     check(steps["plan-1:step-0:relax_a_v2"].depend_on == {"plan-0:step-0:prepare"},
           "new relax_a should inherit prepare dependence")
     check(steps["plan-1:step-1:relax_b_v2"].depend_on == {
-        "plan-0:step-0:prepare", "plan-1:step-0:relax_a_v2",
-    }, "new relax_b should inherit prepare and the new-plan topology dependence")
+        "plan-1:step-0:relax_a_v2",
+    }, "new relax_b should depend on the new-plan predecessor; the inherited "
+       "prepare edge is redundant through relax_a_v2 and must be dropped")
     check(steps["plan-0:step-0:prepare"].required_by == {
-        "plan-1:step-0:relax_a_v2", "plan-1:step-1:relax_b_v2",
-    }, f"prepare.required_by was not rewired: "
+        "plan-1:step-0:relax_a_v2",
+    }, f"prepare.required_by was not rewired minimally: "
        f"{steps['plan-0:step-0:prepare'].required_by}")
     check(steps["plan-0:step-3:analyze"].depend_on == {
-        "plan-1:step-0:relax_a_v2",
         "plan-1:step-1:relax_b_v2",
         "plan-9:step-0:external",
-    }, f"analyze dependence was not rewired: {steps['plan-0:step-3:analyze'].depend_on}")
+    }, f"analyze should only wait for the new sink step, got: "
+       f"{steps['plan-0:step-3:analyze'].depend_on}")
 
     await agent.ainvoke(
         {"messages": [HumanMessage(content="merge the two relax steps")]},
@@ -202,9 +224,103 @@ async def main() -> None:
     }, f"analyze should now depend on the combined step and its external "
        f"dependence, got {steps['plan-0:step-3:analyze'].depend_on}")
 
+    await check_branch_replacement()
+
     print("register_raw_plan append/replace tests: OK")
     print("raw_plan_dict left:", list(state.values["raw_plan_dict"]))
     print("steps left:", sorted(steps))
+
+
+async def check_branch_replacement() -> None:
+    """Case5 regression: one old step -> several new steps with a branch.
+
+    The old predecessor must be inherited by the entry new step only; interior
+    new steps reach it through the new topology.  Downstream steps must wait
+    for the new sinks, not for every new step.
+    """
+    model = ScriptedModel()
+    model.call_tool(
+        "register_raw_plan",
+        {
+            "raw_plan_id": "rawplan-0",
+            "action": "append",
+            "depend_on_external": [[], [], [], []],
+        },
+        id="branch-append",
+    )
+    model.say("branch append finished")
+    model.call_tool(
+        "register_raw_plan",
+        {
+            "raw_plan_id": "rawplan-1",
+            "action": "replace",
+            "raw_step_indices_group": [[0, 1], [2]],
+            "step_ids_group": [
+                "plan-0:step-1:branch_left",
+                "plan-0:step-2:branch_right",
+            ],
+        },
+        id="branch-replace",
+    )
+    model.say("branch replace finished")
+
+    agent = create_agent(
+        model=model,
+        state_schema=PlannerTestState,
+        tools=init_planner_tool(model=model),
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "register-plan-branch-test"}}
+    initial = {
+        "messages": [],
+        "loaded_skills": {},
+        "steps": {},
+        "raw_plan_dict": {
+            "rawplan-0": PLAN_BRANCH_0,
+            "rawplan-1": PLAN_BRANCH_1,
+        },
+    }
+    await agent.ainvoke(
+        {**initial, "messages": [HumanMessage(content="append the branch plan")]},
+        config=config,
+    )
+    await agent.ainvoke(
+        {"messages": [HumanMessage(content="replace the branch steps")]},
+        config=config,
+    )
+    state = await agent.aget_state(config)
+    steps = state.values["steps"]
+
+    root = "plan-0:step-0:branch_root"
+    join = "plan-0:step-3:branch_join"
+    left_a = "plan-1:step-0:branch_left_v2"
+    left_b = "plan-1:step-1:branch_left_v3"
+    right = "plan-1:step-2:branch_right_v2"
+
+    check(set(steps) == {root, join, left_a, left_b, right},
+          f"unexpected branch-replacement steps: {sorted(steps)}")
+    check(steps[root].depend_on == set(),
+          "branch root should have no dependence")
+    check(steps[root].required_by == {left_a},
+          f"branch root.required_by should only point at the entry step, got "
+          f"{steps[root].required_by}")
+    check(steps[left_a].depend_on == {root},
+          f"left_v2 should inherit root, got {steps[left_a].depend_on}")
+    check(steps[left_b].depend_on == {left_a},
+          f"left_v3 should only depend on left_v2 (root is redundant), got "
+          f"{steps[left_b].depend_on}")
+    check(steps[right].depend_on == {left_a},
+          f"right_v2 should only depend on the new-plan predecessor, got "
+          f"{steps[right].depend_on}")
+    check(steps[join].depend_on == {left_b, right},
+          f"join should wait for the new sinks only, got "
+          f"{steps[join].depend_on}")
+    check(steps[left_b].required_by == {join},
+          f"left_v3.required_by should point at join, got "
+          f"{steps[left_b].required_by}")
+    check(steps[right].required_by == {join},
+          f"right_v2.required_by should point at join, got "
+          f"{steps[right].required_by}")
 
 
 if __name__ == "__main__":

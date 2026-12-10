@@ -210,7 +210,48 @@ def init_planner_tool(model:BaseChatModel):
                         depend_on=depend_on,
                         required_by=required_by)
             return step 
-         
+
+        def _new_step_id(raw_step_index: int, plan_id: int, raw_plan: RawPlan) -> str:
+            return f"plan-{plan_id}:step-{raw_step_index}:{raw_plan.steps[raw_step_index].name}"
+
+        def _deps_of(step_id: str,
+                     new_depend_on: Dict[str, Set[str]],
+                     step_dict: Dict[str, Step]) -> Set[str]:
+            if step_id in new_depend_on:
+                return new_depend_on[step_id]
+            step = step_dict.get(step_id)
+            return step.depend_on if step is not None else set()
+
+        def _ancestors(step_id: str,
+                       new_depend_on: Dict[str, Set[str]],
+                       step_dict: Dict[str, Step],
+                       deleted_ids: Set[str]) -> Set[str]:
+            resolved = set()
+            stack = list(_deps_of(step_id, new_depend_on, step_dict))
+            while stack:
+                dep_id = stack.pop()
+                if dep_id in resolved or dep_id in deleted_ids:
+                    continue
+                resolved.add(dep_id)
+                stack.extend(_deps_of(dep_id, new_depend_on, step_dict))
+            return resolved
+
+        def _drop_redundant(deps: Set[str],
+                            candidates: Set[str],
+                            new_depend_on: Dict[str, Set[str]],
+                            step_dict: Dict[str, Step],
+                            deleted_ids: Set[str]) -> Set[str]:
+            """Drop `candidates` that another remaining dep already reaches."""
+            result = set(deps)
+            for candidate in candidates:
+                if candidate not in result:
+                    continue
+                other_deps = result - {candidate}
+                if any(candidate in _ancestors(other, new_depend_on, step_dict, deleted_ids)
+                       for other in other_deps):
+                    result.discard(candidate)
+            return result
+
         raw_plan_dict:Dict[str, RawPlan] = runtime.state.get("raw_plan_dict", dict())
         raw_plan_keys = list(raw_plan_dict.keys())
 
@@ -282,9 +323,16 @@ def init_planner_tool(model:BaseChatModel):
             })
 
         else:
-            # 替换模式下的更新策略。
-            # 把所有的新增的Step加入到更新，更改依赖的也加入更新。
-            # 最后去把它们依赖中已经删掉的Step的id去掉
+            # Replace mode rebuilds the dependence around the replaced region.
+            #
+            # The old implementation attached the whole `depend_on` of a
+            # replaced step (or the union over several replaced steps) to
+            # *every* new step.  That is wrong for one-to-many / many-to-one
+            # replacements: an interior new step already reaches the old
+            # external dependencies through its new predecessor, so the old
+            # edges become redundant and can make the new topology look like a
+            # full join.  Instead, inherit the old edges first, then drop the
+            # ones that are transitively implied by the new topology.
             
             if (not raw_step_indices_group) or (not step_ids_group):
                 raise ValueError("You should set `raw_step_indices_group` and `step_ids_group` in \"replace\" mode. ")
@@ -296,118 +344,142 @@ def init_planner_tool(model:BaseChatModel):
             message = f"Raw plan {raw_plan_id} is registered and removed. {len(raw_plan_keys)} raw plan(s) lefted in agent state:{raw_plan_keys}. Call `get_step_content` to get the content of a registered step. \nStep object replacement ( old → new ):\n"
 
             step_dict:Dict[str, Step] = runtime.state.get("steps") or dict()
-            update = dict()
+
+            # Normalize the groups and collect the deleted ids up front.  We
+            # need them while building the new dependence, no longer at the very
+            # end of the function.
+            groups = []
+            step_ids_will_be_deleted:Set[str] = set()
             for rg, sg in zip(raw_step_indices_group, step_ids_group):
-                rg = [rg] if isinstance(rg, int) else rg
-                sg = [sg] if isinstance(sg, str) else sg 
+                rg = [rg] if isinstance(rg, int) else list(rg)
+                sg = [sg] if isinstance(sg, str) else list(sg)
 
-                n_rg = len(rg)
-                n_sg = len(sg)
-
-                if n_rg > 1 and n_sg > 1:
+                if len(rg) == 0 or len(sg) == 0:
+                    raise RuntimeError(f"Empty replacement group: {rg}→{sg}.")
+                if len(rg) > 1 and len(sg) > 1:
                     raise RuntimeError(f"The correspondence between raw steps indices and step ids must be one-to-one, one-to-many or many-to-one, got {rg}→{sg}.")
-                
-                if n_rg == 1: # raw step只有一个，对应要替换的Step可能有多个
-                    
-                    # 收集所有对应的step对象中的依赖关系，它的依赖关系要全部赋予给这个raw step
-                    _depend_on_set = set()
-                    _required_by_set = set()
-                    for step_id in sg:
-                        _depend_on_set.update(step_dict[step_id].depend_on)
-                        _required_by_set.update(step_dict[step_id].required_by)
-                    # 后面这些依赖需要修改，去掉所有被删除的step
-                    _depend_on   = _depend_on_set.union(
-                        [f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" for k in depend_on[rg[0]]]
-                    )
-                    _required_by = _required_by_set.union(
-                        [f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" for k in required_by[rg[0]]]
-                    )
 
-                    step_id = f"plan-{plan_id}:step-{rg[0]}:{raw_plan.steps[rg[0]].name}"
-                    update[step_id] = _helper(step_id, raw_plan.steps[rg[0]],  _depend_on, _required_by)
+                missing = [item for item in sg if item not in step_dict]
+                if missing:
+                    return Command(update={
+                        "messages": [ToolMessage(
+                            status="error",
+                            content=(f"Error: step id(s) {missing} do not exist. "
+                                     f"Call `get_steps_layout` to get the current step ids."),
+                            tool_call_id=runtime.tool_call_id,
+                            name="register_raw_plan")]
+                    })
 
-                    if n_sg == 1:
-                        message += f"{sg[0]} → {step_id}\n"
-                    else:
-                        message += f"{sg} → {step_id}\n"
+                new_id_list = [_new_step_id(k, plan_id, raw_plan) for k in rg]
+                groups.append((rg, sg, new_id_list))
+                step_ids_will_be_deleted.update(sg)
 
-                    # _required_by_set 中保存的是那些依赖于被删除节点的节点。它们需要更新depend_on
-                    # 所以我们也要把它加入更新，后面更新它的depend_on
-                    for item_id in _required_by_set:
-                        update[item_id] = step_dict[item_id].model_copy()
-                        update[item_id].depend_on.add(step_id)
-                elif n_sg == 1:  # 多个raw_step对应一个step
-                    new_id_list = []
-                    for raw_step_id in rg:
-                        step_id = f"plan-{plan_id}:step-{raw_step_id}:{raw_plan.steps[raw_step_id].name}"
-                        new_id_list.append(step_id)
+            # Initial `depend_on` of every new step: the new-plan topology plus
+            # the external dependence of the steps it replaces.  Deleted steps
+            # (including the other steps in the same replacement group) are not
+            # external dependence and are removed here.
+            new_depend_on:Dict[str, Set[str]] = {}
+            new_inherited_depend_on:Dict[str, Set[str]] = {}
+            old_id_to_new_ids:Dict[str, Set[str]] = dict()
+            for rg, sg, new_id_list in groups:
+                inherited = set()
+                for step_id in sg:
+                    inherited.update(step_dict[step_id].depend_on)
+                inherited.difference_update(step_ids_will_be_deleted)
 
-                        _depend_on = {f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" 
-                                      for k in depend_on[raw_step_id]}.union(step_dict[sg[0]].depend_on)
-                        
-                        _required_by = {f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" 
-                                        for k in required_by[raw_step_id]}.union(step_dict[sg[0]].required_by)
+                for step_id in sg:
+                    old_id_to_new_ids[step_id] = set(new_id_list)
 
-                        update[step_id] = _helper(step_id, raw_plan.steps[raw_step_id],  _depend_on, _required_by)
+                for raw_step_index, new_id in zip(rg, new_id_list):
+                    internal = {_new_step_id(k, plan_id, raw_plan)
+                                for k in depend_on[raw_step_index]}
+                    new_inherited_depend_on[new_id] = set(inherited)
+                    new_depend_on[new_id] = internal | inherited
 
-                    message += f"{sg[0]} → {new_id_list}\n"
+                old_display = sg[0] if len(sg) == 1 else sg
+                new_display = new_id_list[0] if len(new_id_list) == 1 else new_id_list
+                message += f"{old_display} → {new_display}\n"
 
-                    for item_id in step_dict[sg[0]].required_by:
-                        update[item_id] = step_dict[item_id].model_copy()
-                        update[item_id].depend_on.update([ 
-                            f"plan-{plan_id}:step-{raw_step_id}:{raw_plan.steps[raw_step_id].name}" for raw_step_id in rg
-                            ])
+            # An inherited external edge is redundant when one of the other
+            # dependencies of the new step already reaches it.  This is what
+            # removes e.g. `A0` from an interior step that already depends on
+            # `b0`, while keeping it for the entry step `b0` itself.
+            for new_id in new_depend_on:
+                new_depend_on[new_id] = _drop_redundant(
+                    new_depend_on[new_id], new_inherited_depend_on[new_id],
+                    new_depend_on, step_dict, step_ids_will_be_deleted)
 
-            # 现在更新所有update的depend on，去掉那些将要删除的节点
-            
-            step_ids_will_be_deleted = set()
-            for item in step_ids_group:
-                if isinstance(item, list):
-                    step_ids_will_be_deleted.update(item)
-                else:
-                    step_ids_will_be_deleted.add(item)
-
-            # Surviving steps that are not part of `update` can still point at
-            # a deleted step, most commonly a predecessor's `required_by`
-            # (e.g. `prepare` used to be required by the replaced steps).
-            # Patch them too so no state keeps referencing a deleted step id.
-            for key, step in step_dict.items():
-                if key in step_ids_will_be_deleted or key in update:
+            # Rewire the surviving dependents of the replaced steps.  A
+            # dependent used to wait for the old step(s); now it must wait only
+            # for the boundary (sink) steps of the new group(s), not for every
+            # new step.  `_drop_redundant` removes the interior new steps whose
+            # successors are already in the dependency set.
+            new_external_depend_on:Dict[str, Set[str]] = dict()
+            for step_id, step in step_dict.items():
+                if step_id in step_ids_will_be_deleted:
                     continue
-                if (step.depend_on & step_ids_will_be_deleted
-                        or step.required_by & step_ids_will_be_deleted):
-                    update[key] = step.model_copy(deep=True)
-
-            for key in update.keys():
-                update[key].depend_on.difference_update(step_ids_will_be_deleted)
-                update[key].required_by.difference_update(step_ids_will_be_deleted)
-
-            # Keep `required_by` as the inverse of `depend_on`: when a new step
-            # depends on a surviving step (a predecessor from an older plan),
-            # update that predecessor's `required_by` as well.  Without this,
-            # `prepare.required_by` still advertised the replaced steps (or
-            # became empty) instead of pointing at the new ones.
-            for key in list(update.keys()):
-                if key in step_ids_will_be_deleted:
-                    # This entry is only kept so the final loop can set it to
-                    # None; it must not register itself as a dependent.
+                if not (step.depend_on & step_ids_will_be_deleted):
                     continue
-                for dep_id in update[key].depend_on:
-                    if dep_id in step_ids_will_be_deleted:
+
+                deps = set(step.depend_on)
+                added = set()
+                for old_id in list(deps):
+                    if old_id not in step_ids_will_be_deleted:
                         continue
-                    if dep_id not in update:
-                        if dep_id not in step_dict:
-                            # `plan-{id}` group or another external reference.
-                            continue
-                        update[dep_id] = step_dict[dep_id].model_copy(deep=True)
-                    update[dep_id].required_by.add(key)
+                    deps.discard(old_id)
+                    replacements = old_id_to_new_ids.get(old_id, set())
+                    deps.update(replacements)
+                    added.update(replacements)
+                if added:
+                    # Also drop an old dependency that the new steps already
+                    # reach (e.g. the dependent waited for both `A1` and its
+                    # predecessor `P`, and the replacement of `A1` still
+                    # depends on `P`).
+                    deps = _drop_redundant(deps, deps, new_depend_on,
+                                           step_dict, step_ids_will_be_deleted)
+                new_external_depend_on[step_id] = deps
+
+            # Materialize the final step objects.  Start from the surviving
+            # steps, then overwrite the new steps and the rewired dependents.
+            final_steps:Dict[str, Step] = {
+                step_id: step.model_copy(deep=True)
+                for step_id, step in step_dict.items()
+                if step_id not in step_ids_will_be_deleted
+            }
+            for rg, sg, new_id_list in groups:
+                for raw_step_index, new_id in zip(rg, new_id_list):
+                    final_steps[new_id] = _helper(
+                        new_id, raw_plan.steps[raw_step_index],
+                        new_depend_on[new_id], set())
+            for step_id, deps in new_external_depend_on.items():
+                final_steps[step_id].depend_on = deps
+
+            # Rebuild `required_by` as the exact inverse of `depend_on`.
+            # References to steps that are not in the state (external ids) are
+            # preserved; stale references to replaced steps are dropped.
+            for step in final_steps.values():
+                step.required_by = {
+                    req_id for req_id in step.required_by if req_id not in step_dict
+                }
+            for step_id, step in final_steps.items():
+                for dep_id in step.depend_on:
+                    if dep_id in final_steps:
+                        final_steps[dep_id].required_by.add(step_id)
+
+            update = dict()
+            for step_id, step in final_steps.items():
+                old_step = step_dict.get(step_id)
+                if (old_step is None
+                        or old_step.depend_on != step.depend_on
+                        or old_step.required_by != step.required_by):
+                    update[step_id] = step
 
             new_add_message = "Below are the newly added steps:\n\n|step_id|name|depend_on|required_by|\n|---|---|---|---|\n"
             modified_message = "Below are the steps whose dependence changed:\n\n|step_id|name|depend_on|required_by|\n|---|---|---|---|\n"
             plan_key = f"plan-{plan_id}"
             for key in update.keys():
                 row_msg = f"|{key}|{update[key].step_id}|{', '.join(update[key].depend_on)}|{', '.join(update[key].required_by)}|\n"
-                if plan_key in key:
+                if key.startswith(f"{plan_key}:"):
                     new_add_message += row_msg
                 else:
                     modified_message += row_msg

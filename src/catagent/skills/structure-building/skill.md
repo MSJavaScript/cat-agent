@@ -103,11 +103,18 @@ with MPRester(api_key) as mpr:
 ```
 
 ## Slab (surface)
+Use ase to build simple slabs, NOTE: the `vacuum` arg set the thickness of **both** side of the slab.
+```python
+from ase.build import fcc111
+# Note: The slab is always centered, along z-direction.
+# vacuum set the thickness of vacuum region on both side, total vacuum*2
+Ag_slab = fcc111('Ag', (3,3,4), vacuum=8)
+```
 Use `scripts/build_slab.py` to build a surface/slab.
 ```bash
 # Build simple slab by ase
 # Support fcc100, fcc110, fcc111, fcc211, bcc100, bcc110, bcc111, hcp0001 and hcp10m10
-python3 build_slab.py -o POSCAR_Cu211 ase -e Cu -f fcc211 -s '3,3,6' -v 8 --nfix 3
+python3 build_slab.py -o POSCAR_Cu211 ase -e Cu -f fcc211 -s '3,3,6' --vacuum_eachside 8 --nfix 3
 
 # Build complex slab from a bulk structure by pymatgen
 python3 build_slab.py -o POSCAR_result pymatgen --bulk POSCAR_NiO --miller '2,1,1' --size_ab 16.0 --size_c 8.0 --size_fix 4.0

@@ -56,6 +56,7 @@ from ase.constraints import FixBondLength, FixAtoms
 from ase.geometry import find_mic
 from ase import Atoms
 from ase.mep import DimerControl, MinModeAtoms, MinModeTranslate
+from ase.io import Trajectory
 
 from subprocess import check_call
 from deepmd.calculator import DP as DPCalculator
@@ -99,8 +100,10 @@ def run_dimer(atoms:Atoms,
         d_atoms = MinModeAtoms(atoms, 
                                d_control, 
                                eigenmodes=[eigenmode] if eigenmode is not None else None)
+
+        traj = Trajectory(f"{save_name}_dimer.traj", mode='w', properties=['energy', 'forces'])
         dim_rlx = MinModeTranslate(d_atoms, 
-                                   trajectory=f"{save_name}_dimer.traj", 
+                                   trajectory=traj, 
                                    logfile=f"{save_name}_dimer_relax.log")
         
         dim_rlx.run(fmax=fmax, steps=nsteps)
@@ -109,6 +112,9 @@ def run_dimer(atoms:Atoms,
         print(f"{save_name} dimer fmax = ", ff)
         if ff > fmax:
             result = {"state": "error", "message": f"Cannot converge after {nsteps} steps."}
+        else:
+            mode = d_atoms.get_eigenmode()
+            np.savetxt(f"{save_name}_dimer_mode.txt", mode)
 
     except Exception as e:
         result = {"state": "error", "message": f"{e}"}

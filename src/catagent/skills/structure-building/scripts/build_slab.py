@@ -3,7 +3,7 @@ Build slab(surface) by ase or pymatgen
 
 Usage:
 # Build simple slab by ase
-python3 build_slab.py -o POSCAR_Cu211 ase -e Cu -f fcc211 -s '3,3,6' -v 8 --nfix 3
+python3 build_slab.py -o POSCAR_Cu211 ase -e Cu -f fcc211 -s '3,3,6' --vacuum_oneside 8 --nfix 3
 
 # Build complex slab from a bulk structure by pymatgen
 python3 build_slab.py -o POSCAR_result pymatgen --bulk POSCAR_NiO --miller '2,1,1' --size_ab 16.0 --size_c 8.0 --size_fix 4.0
@@ -247,7 +247,7 @@ ase_parser = subparsers.add_parser("ase", help="Use ase to build simple slabs, s
 ase_parser.add_argument("-e", "--element", type=str, required=True, help="A single chemical element.")
 ase_parser.add_argument("-f", "--facet", type=str, required=True, help="The facet. Support fcc100, fcc110, fcc111, fcc211, bcc100, bcc110, bcc111, hcp0001 and hcp10m10.")
 ase_parser.add_argument("-s", "--size", type=str, required=True, help="The size of slab, three integers separated by comma, for example, '6,4,5' is a 6*4, 5 layers slab.")
-ase_parser.add_argument("-v", "--vacuum", type=float, default=8.0, help="The vacuum size on both side. Vacuum region is along c-direction and slab is centered. Default 8.0 (16.0 in total).")
+ase_parser.add_argument("--vacuum_eachside", type=float, default=7.5, help="The vacuum size of each side. Vacuum region is along z-direction and slab is centered, the total thickness of vacuum region is vacuum_eachside*2.")
 ase_parser.add_argument("--nfix", type=int, help="The number of layers you want to fix the positions.")
 ase_parser.add_argument("-a", "--a_length", type=float, help="Lattice constant in `a` direction.")
 ase_parser.add_argument("-c", "--c_length", type=float, help="Lattice constant in `c` direction.")
@@ -269,7 +269,7 @@ if args.package == 'ase':
     element = args.element
     facet = args.facet
     size = args.size
-    vacuum = args.vacuum
+    vacuum = args.vacuum_eachside
     a_length = args.a_length
     c_length = args.c_length
     nfix = args.nfix

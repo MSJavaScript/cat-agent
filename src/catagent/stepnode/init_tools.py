@@ -9,7 +9,8 @@ from langgraph.errors import GraphBubbleUp
 
 from catagent.tools.neb.neb_tool import (build_ini_fin_structures_on_surface,
                                         build_nebpath_on_surface,
-                                        build_adsorption_configs_on_surface)
+                                        build_adsorption_configs_on_surface,
+                                        get_surface_sites)
 from catagent.workflow.skill_tool import get_skill_content, get_skill_summaries
 
 from catagent.tools.neb.reaction_system import ReactionSystemToolSets
@@ -185,7 +186,8 @@ def init_common_tools(model:BaseChatModel):
 
     collection = [build_ini_fin_structures_on_surface,
                   build_nebpath_on_surface,
-                  build_adsorption_configs_on_surface]
+                  build_adsorption_configs_on_surface,
+                  get_surface_sites]
     name_list = []
     for item in collection:
         if item.name in TOOLS_BY_NAME:
@@ -197,6 +199,7 @@ def init_common_tools(model:BaseChatModel):
 - `build_ini_fin_structures_on_surface`: Given IS and FS molecules, attach them on a surface, automatically match the atomic indices, all surface sites are considered.
 - `build_nebpath_on_surface`: Given IS and FS, build neb path. This tool will handle some special cases, for example, it will adjust the structure if molecule dissociates in vacuum. 
 - `build_adsorption_configs_on_surface`: Attach an adsorbate on the surface, all surface sites are considered.
+- `get_surface_sites`: Get all the sites on a surface and classify them by local chemical environment.
 '''
     TOOL_COLLECTIONS["structure_building_tools"] = ToolNamespace(
         description=f"Build initial and final states on a surface. Bind an adsorbate to a surface. Build the initial NEB paths. Use these tools for small-scale structure building tasks.\n{details}",

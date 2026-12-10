@@ -17,16 +17,17 @@ def get_surface_sites(surface:str, json_path:str, pic_path:str):
     - "sites": A list of dict. Each dict has two fields:
         - "idx": a tuple, 3 atomic indices of surface atoms.
         - "pos": The position of the site, average Cartesian coordinates of the 3 atoms.
-    - "groups": A list, each item is a list of int, representing a group of surface sites.
+    - "groups": A list, each item is a list of int, representing a group (one type) of surface sites.
     Args:
         surface: Absolute path to surface structure.
         json_path: Absolute path to the json file that will save the information of surface sites.
         pic_path: Absolute path to the png file for sites visualization.
     '''
-    info = get_surface_sites_info(surface)
+    surface_atoms = read(surface)
+    info = get_surface_sites_info(surface_atoms)
     with open(json_path, mode='w') as f:
-        json.dump(info, f, indent='2')
-    visualize_sites(surface, info["sites"], info["groups"], info["outmost_atoms_indices"], pic_path) 
+        json.dump(info, f, indent=2)
+    visualize_sites(surface_atoms, info["sites"], info["groups"], info["outmost_atoms_indices"], pic_path) 
     return f"The information of surface sites are written in file {json_path}. All the sites groups are visualized in picture {pic_path}."    
 
     
@@ -65,7 +66,7 @@ def build_ini_fin_structures_on_surface(ini_fragments:List[str],
         raise NotADirectoryError(f"Error: {save_path} is not a directory.")
 
     obj = None 
-    with open(sites_info_json, mode="f") as f:
+    with open(sites_info_json, mode="r") as f:
         obj = json.load(f)
         for key in ["outmost_atoms_indices", "median_dist", "sites", "groups"]:
             if not key in obj:
@@ -159,7 +160,7 @@ def build_adsorption_configs_on_surface(surface:str,
     surface   = read(surface)
     adsorbate = read(adsorbate)
     obj = None 
-    with open(sites_info_json, mode="f") as f:
+    with open(sites_info_json, mode="r") as f:
         obj = json.load(f)
         for key in ["outmost_atoms_indices", "median_dist", "sites", "groups"]:
             if not key in obj:

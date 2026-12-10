@@ -174,9 +174,7 @@ Candidate TS recommendation
   note: image 1 has the highest energy (E=0.982 eV) but is not a valid TS candidate (Fperp=9.053).
   note: path distortion detected: sharp turns at images 4.
 ```
-It will recommend an image index as TS structure. If NEB path is distorted (as the "note" says), this recommended TS is more reasonable than the highest point of spline interpolation of the NEB path.
-
-Then generate the TS structure and MODECAR:
+`neb_reinterpolation_todim.py` prefers to take the image where RC has a large jump as a candidate TS. It also considers the distortion of NEB path and the max perpendicular force of each image. If the NEB path distorted, as the "note" says, the recommended TS is more physical that the one got by spline interpolation (the legacy VTST convention, use the highest point on the spline as the TS). However, if the path is smooth, spline interpolation is a better choice to generate TS. Set `--task todim` to generate the TS structure and MODECAR:
 ```bash
 python3 neb_reinterpolation_todim.py -i ./neb \
         --task todim \

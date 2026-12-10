@@ -25,7 +25,17 @@ python3 rattle_configs.py -i POSCAR_ini -o ini_rattle.extxyz -n 2 --lift_ads 1.2
 # one unperturbed structure
 # two perturbed structures
 # one adsorbate lifted structure
-# Generate vasp inputs for these four structures
+
+python3 << 'EOF'
+from ase.io import read, write
+atoms_list = read('ini_rattle.extxyz')
+for i, item in enumerate(atoms_list):
+  write(f"POSCAR_{i}", item)
+EOF
+for POSCAR_ini POSCAR_0 POSCAR_1 POSCAR_2
+do
+    # Generate vasp inputs (single point calculation: NSW = 0, IBRION=-1) for these four structures
+done
 
 # do the same for FS
 ``` 
@@ -33,7 +43,7 @@ This enlarges the configuration space covered by training dataset. The rattle di
 
 When run structure relaxation and NEB, one of the reason of failure is adsorbates detaching from the surface. If training dataset has no such configurations, MLFF cannot correctly predict the force. Use `--lift_ads` option to add an extra structure in which adsorbate atoms are lifted from the surface, recommended value is [1.0, 1.5]. Note that, this option simply add the z-coordinates by `lift_ads`, please make sure vacuum is in z-direction.
 
-Perturb all the IS and FS pairs and generate vasp inputs for them. Submit these jobs in batch, use `scripts/gather_dft_results.py` to collect DFT results.
+Perturb all the IS and FS pairs and generate single point vasp inputs for them. Submit these jobs in batch, use `scripts/gather_dft_results.py` to collect DFT results.
 ```bash
 # Get initial training dataset
 python3 gather_dft_results.py -o results.extxyz
@@ -127,11 +137,24 @@ python3 check_traj.py -i ini_opt.traj \
 - starting_index: From which step the abnormal structure starts to appear.
 - steps_span: The number of steps in which abnormal structure persists. If "persistent" is false, this value is null.
 
-Use `scripts/extract_frames.py` to extract structures from the traj file, centered around the starting point of persistent abnormal frames, so that MLFF can describe the abnormal trajectory:
+**NOTE: Detaching from the surface is corrected behavior for physical adsorption molecules, for example saturated molecules CH4, N2, H2 and CO2 on inert surfaces such as Cu.**
+
+Use `scripts/extract_frames.py` to extract structures from the traj file and label them by DFT. The sampling points are centered around the starting point of persistent abnormal frames, so that MLFF can describe the abnormal trajectory:
 ```bash
 # We extract structures from the part where abnormal frames persist.
 # Extract structures before and after the starting point.
-python extract_frames.py -i ini_opt.traj -o frames.extxyz --indices "10,15,20"
+python extract_frames.py -i ini_opt.traj -o frames.extxyz --indices "5,10,15,20,25"
+# Prepare single point DFT inputs for these structures:
+python3 << 'EOF'
+from ase.io import read, write
+atoms_list = read('frames.extxyz')
+for i, item in enumerate(atoms_list):
+  write(f"POSCAR_{i}", item)
+EOF
+for p in POSCAR_*
+do
+# mkdir ....
+done
 ```
 The extracted `extxyz` contains geometry only, energies and forces evaluated by the MLFF are not copied, so the file can be sent to DFT without stale labels. 
 
@@ -185,10 +208,10 @@ do
   # one adsorbate lifted structure, here we use a smaller
   # lift_ads value than IS and FS, because some intermediate
   # images are already not in contact with the surface
-  # Build vasp inputs for these four structures
+  # Build vasp inputs (single point calculation: NSW = 0, IBRION=-1) for these four structures
 done
 ```
-Submit the vasp jobs in batch to get initial dataset of NEB finetuning.
+Submit the single point vasp jobs in batch to get initial dataset of NEB finetuning.
 
 #### 2.2 Finetune MLFF (NEB)
 Now we get the dataset of NEB (say 'dataset1_NEB.hdf5'), collect all the previous datasets ('dataset1_IS_FS.hdf5' and 'dataset2_IS_FS.hdf5') and finetune the MLFF. 
@@ -233,6 +256,12 @@ If the NEB trajectory is problematic, e.g., the path is distorted during relaxat
 # centered around the starting point of distorted pathes
 # Two endpoints of every NEB path are ignored, they are fixed IS and FS.
 python extract_frames.py -i r13_neb.traj -o frames.extxyz --neb --indices "4,8,12" 
+
+# Convert frames.extxyz to POSCARs
+for p in POSCAR_*
+do
+# prepare single point DFT inputs
+done
 ``` 
 Label the extracted structures by DFT.
 
@@ -282,6 +311,10 @@ python3 run_ase_neb_with_dpa.py \
 ```
 Because we don't know if the NEB calculation failed due to insufficient MLFF accuracy or NEB path distortion (that is, the intrinsic problem of NEB), so we sample from the failed NEB trajectory and retry by these methods at the same time.
 
+NOTE: PES scanning is our last remedial method if both re-interpolation and dimer fails. If you use `--scan_path` option, to save computational cost, generate the path by large spacing.
+```python
+python3 neb_make.py --ini POSCAR_ini_relaxed --fin POSCAR_fin_relaxed --spacing 0.75 --exyxyz neb_path.extxyz
+```
 
 #### 2.5 Repeat 2,3,4. 
 Collect all the IS, FS and NEB datasets ('dataset*_IS_FS.hdf5', 'dataset*_NEB.hdf5') and finetune MLFF again, until all the NEB converge or we reach the max number of iterations.
@@ -368,7 +401,7 @@ for i in indices:
 EOF
   for p in POSCAR_*
   do
-    # Prepare VASP inputs ...
+    # Prepare single point VASP (NSW = 0, IBRION=-1) inputs ...
   done
 done
 ```

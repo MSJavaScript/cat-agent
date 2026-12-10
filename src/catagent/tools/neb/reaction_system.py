@@ -1,6 +1,7 @@
 from nebkit import ReactionSystem
 from typing import Dict, List, Tuple, Literal, Any
 from ase.io import read, write 
+from ase import Atoms 
 import os, pickle, json
 from langchain.tools import tool, ToolRuntime
 
@@ -341,7 +342,7 @@ class ReactionSystemToolSets:
             surface_atoms = read(surface_structure_path)
 
             obj = None 
-            with open(sites_info_json, mode="f") as f:
+            with open(sites_info_json, mode="r") as f:
                 obj = json.load(f)
                 for key in ["outmost_atoms_indices", "median_dist", "sites", "groups"]:
                     if not key in obj:
@@ -362,8 +363,8 @@ class ReactionSystemToolSets:
                     "reaction_string": reac["name"],
                     "ads_atom_indices": reac["ads_atoms_index"]
                 })
-                ini_list = reac["ini"]
-                fin_list = reac["fin"]
+                ini_list:List[Atoms] = reac["ini"]
+                fin_list:List[Atoms] = reac["fin"]
                 for k in range(len(ini_list)):
                     write(f"reaction_{j}/POSCAR_ini_{k}", ini_list[k])
                     write(f"reaction_{j}/POSCAR_fin_{k}", fin_list[k])
@@ -374,7 +375,7 @@ class ReactionSystemToolSets:
             if cwd:
                 os.chdir(old_wd)
 
-            return f"The POSCARs initial and final states are written to `surface_*` dirs in {cwd if cwd else old_wd}."
+            return f"The POSCARs initial and final states are written to {cwd if cwd else old_wd}."
 
             
         return [dump, load_from_file, has_reaction_system, delete_reaction_system, 

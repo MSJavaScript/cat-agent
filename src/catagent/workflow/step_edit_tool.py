@@ -33,7 +33,7 @@ def set_step_status(runtime:ToolRuntime[Any],
                     step_id:str,
                     status:Literal["pending", "done", "running", "deleted"]):
     '''
-    Set the status of a step.
+    Set the status of a step. Orchestrator shouldn't set the status of a step to be "running" by itself, router will do this.
     Args:
         step_id: Unique id of the step.
         status: Step status. Set a step to "deleted" to delete a step.

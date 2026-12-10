@@ -400,7 +400,7 @@ async def router(state:WorkflowState, config:RunnableConfig):
 
             # 写入readme.md 
             write_readme(steps[key].workdir, steps[key], state["project_workdir"])
-            message_for_stepnode = f"Complete this step. Read `readme.md` in workdir to get the task content.\nWorkdir: {steps[key].workdir}\nCall `get_tool_collection_infos` to get the descriptions of all the tool collections. Call `load_tool_collection` to load the tools.\nPrefer to use the tools in collections and scripts provided by skill (firstly use -h option to learn the usage, do not read them).\nWhen task completes, write a summary section in `report.md` to summarize this run and error messages (if any)."
+            message_for_stepnode = f"Complete this step. Read `readme.md` in workdir to get the task content.\nWorkdir: {steps[key].workdir}\nCall `get_tool_collection_infos` to get the descriptions of all the tool collections. Call `load_tool_collection` to load the tools.\nPrefer to use the tools in collections and scripts provided by skill (firstly use -h option to learn the usage).\nWhen task completes, write a summary section in `report.md` to summarize this run and error messages (if any)."
             if steps_view[key]["n_times"] > 1:
                 message_for_stepnode = f"Retry {steps_view[key]["n_times"] - 1}." + message_for_stepnode
 
@@ -529,7 +529,7 @@ def write_readme(workdir_path:str,
         rules = ["You should only focus on computation task, please following the following rules:",
                  f"- Please only work in workdir {step.workdir}. You can only access files in project workdir {project_workdir} and files of provided skills. Do not access other dirs or files.",
                  f"- If you need to submit a job, firstly write a run.sh and job_description.json. Move all the files related to the job to a separate dir, don't let them pollute your workdir (especially when you submit a batch job).",
-                 f"- Keep workdir tidy, classify the files and put them in different dir according to their purposes, e.g, put all the analysis script in a 'scripts' dir, "
+                 f"- Keep workdir tidy, avoid deep nesting of directories, keep the layout flat, classify the files and put them in different dir according to their purposes"
                  f"- Leave the job submission and downloading to Jobmanager, you should not care about them.",
                  f"- Don't try to debug any repo. Focus the scientific problem and computation task.",
                  f"- Don't use curl, wget or git etc. Don't install anything by yourself. If you really need, call `pause_to_ask` to ask user for help.",

@@ -24,6 +24,8 @@ PREC = Normal
 ALGO = Fast
 EDIFF = 1.0e-5
 NELM = 120 # Usually need more electronic steps
+# NOTE: Do not set NCORE or NPAR for very small systems
+# such as a single molecule
 NCORE = 4  # or 2
 
 # For large supercell,
@@ -36,7 +38,7 @@ LCHARG = .FALSE.
 # RPBE describe adsorption energy better
 GGA = RP 
 
-# For structure optimization
+# For normal structure optimization
 EDIFFG = -0.1
 IBRION = 2
 NSW = 200

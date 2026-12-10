@@ -9,7 +9,8 @@ from catagent.jobmanager.agent.agent import run_job_agent
 
 from typing import Dict, Literal, Optional, List, Awaitable, Any 
 from pydantic import BaseModel
-import uuid 
+import uuid, aiofiles
+from datetime import datetime
 
 logger = logging.getLogger("jobmanager")
 
@@ -640,6 +641,12 @@ class JobManager:
             return "error", (f"Failed to analyze the status of job results{detail}. "
                              f"The result cannot be confirmed.")
 
+        if os.path.isdir(record.local_dir):
+            ts = datetime.now().strftime("%Y-%m-%d-%H:%M:%S")
+            json_path = os.path.join(record.local_dir, f'jobmanager_checking_{ts}.json')
+            async with aiofiles.open(json_path, 'w') as f:
+                json_str = json.dumps(checking_output, indent=2)
+                await f.write(json_str)
         # 成功或输入文件错误则直接返回
         if checking_output.get("job_result_status") == "Success":
             return "success", checking_output.get("message", "")
