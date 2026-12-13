@@ -154,8 +154,13 @@ async def build_app(
     job_manager_url: str,
     skill_index_json: str | None = None,
     recursion_limit: int | None = None,
+    context_window_k: int = 200,
 ) -> FastAPI:
-    """Create the cat-agent HTTP application and its runtime resources."""
+    """Create the cat-agent HTTP application and its runtime resources.
+
+    ``context_window_k`` is the LLM context window in K tokens (200 means
+    200K).  It is published on the model profile as ``max_input_tokens``.
+    """
     # Resolve through the package facade so ``catagent.app.build_runtime``
     # stays patchable, as it was when everything lived in one module.
     from . import build_runtime as _build_runtime
@@ -164,6 +169,7 @@ async def build_app(
         "dotenv_path": dotenv_path,
         "db_path": db_path,
         "job_manager_url": job_manager_url,
+        "context_window_k": context_window_k,
     }
     if skill_index_json:
         runtime_kwargs["skill_index_json"] = skill_index_json

@@ -58,6 +58,17 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
         "(LANGGRAPH_DEFAULT_RECURSION_LIMIT, 10007 in the pinned version).",
     )
     parser.add_argument(
+        "--context-window",
+        "--context-window-k",
+        dest="context_window_k",
+        type=int,
+        default=200,
+        metavar="K",
+        help="Context window of the LLM model in K tokens (200 means 200K). "
+        "It is published as the model profile's max_input_tokens. "
+        "Default: 200.",
+    )
+    parser.add_argument(
         "--log",
         default=None,
         help="Path to the catagent log file (default: log to stderr).",

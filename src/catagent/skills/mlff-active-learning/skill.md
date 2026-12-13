@@ -20,6 +20,7 @@ The sampling and relaxation of initial and final states (IS and FS) are more sim
 #### 1.1 Get initial dataset for finetuing (IS and FS)
 Generate the reaction network and build IS and FS for all the elementary reactions (see `bind_to_surface` tool in "stepnode-tools" skill). Use `scripts/rattle_configs.py` to perturb the atom postions:
 ```bash
+count=0
 python3 rattle_configs.py -i POSCAR_ini -o ini_rattle.extxyz -n 2 --lift_ads 1.2 --ads_indices "indices..."
 # Four structures:
 # one unperturbed structure
@@ -34,16 +35,40 @@ for i, item in enumerate(atoms_list):
 EOF
 for POSCAR_ini POSCAR_0 POSCAR_1 POSCAR_2
 do
+    mkdir sp_${count}
+    cd sp_${count}
     # Generate vasp inputs (single point calculation: NSW = 0, IBRION=-1) for these four structures
+    cd ..
+    count=$((count+1))
 done
-
 # do the same for FS
+echo ${count} single point jobs preparation done.
 ``` 
 This enlarges the configuration space covered by training dataset. The rattle displacement is larger for light elements and surface adsorbates, which can leave atom pairs too crowded and produce very large forces. Pass `--min_dist_delta D` to push apart any pair closer than the sum of the two covalent radii minus `D` (Å) after rattling (recommend 0.3~0.5, <0.3 usually destroys the structure); without this option no distance check is performed. `D` must be larger than `r_i + r_j - d_ij` of a normal bond, otherwise real bonds are treated as overlaps (covalent radii overestimate metallic bond lengths, so use a larger `D` for metals); larger `D` is more permissive. Overlaps that cannot be removed this way (for example because the perturbed cell itself is too small) are reported as a warning.
 
 When run structure relaxation and NEB, one of the reason of failure is adsorbates detaching from the surface. If training dataset has no such configurations, MLFF cannot correctly predict the force. Use `--lift_ads` option to add an extra structure in which adsorbate atoms are lifted from the surface, recommended value is [1.0, 1.5]. Note that, this option simply add the z-coordinates by `lift_ads`, please make sure vacuum is in z-direction.
 
-Perturb all the IS and FS pairs and generate single point vasp inputs for them. Submit these jobs in batch, use `scripts/gather_dft_results.py` to collect DFT results.
+Perturb all the IS and FS pairs and generate single point vasp inputs for them. Check the INCAR, KPOINTS and POTCAR for each job.
+```bash
+for d in sp_*
+do
+    # MAGMOM, LDAUU and LDAUJ are related the POSCAR, if 
+    # these tags are used, we should check one by one
+    magmom=`grep MAGMOM INCAR| awk -F= '{print $2}'`
+    # do some checking...
+
+    # If there are cells of different shape, then KPOINTS are
+    # also different, we should prepare a check list to log 
+    # which KPOINTS is used in a subdir
+    kpoints=`sed -n '4p' KPOINTS` # Get the number of KPOINTS
+    # do some checking
+
+    # Use check_poscar_potcar.py script from "vasp" skill
+    # to check the consistency between POSCAR and POTCAR
+    python3 check_poscar_potcar.py ${d}/POSCAR ${d}/POTCAR     
+done
+```
+Submit these jobs in batch, use `scripts/gather_dft_results.py` to collect DFT results.
 ```bash
 # Get initial training dataset
 python3 gather_dft_results.py -o results.extxyz
@@ -104,14 +129,24 @@ mv *.traj traj
 mv POSCAR* poscar
 ```
 
-The relaxation success, the json file will contain:
+If the relaxation success, json file will contain:
 ```json
 {"state": "success", "message": "Converged."}
 ```
 Otherwise "state" will be error, and a error message is reported in "message" field.
 
 #### 1.4 Check the trajectory and extract structures
-Running structure relaxation with MLFF sometimes fails, the adsorbate may detach from the surface, dissociate or combine together. Use `scripts/check_traj.py` to check the trajectory:
+Running structure relaxation with MLFF sometimes fails, the adsorbate may detach from the surface, dissociate or couple together. There are two reasons for this:
+
+1. Insufficient accuracy of the MLFF. In this case, we need to sample from the trajectory, label the structures with DFT and add them to training dataset.
+2. Intrinsic problem or feature of the adsorbate structure. More specifically:
+  - Detaching: The molecule is physically adsorbed, in this case detaching from the surface is the right behavior. For example, CH4 on any surfaces, N2 on most surfaces, CO2 and H2 on inert surfaces. And sometimes, we need a molecule to detach from the surface. For example, on activate surfaces such as Ni and Rh, if H2 is too close to the surface, it will dissociate in relaxation. To get a initial state of "H2 <-> H + H" reaction, we should lift H2 from the surface or add constraint between H-H bond.
+  - Dissociation: Bad initial structure, e.g. the bond is already stretched or the bond is too weak, e.g. X-H bonds (X=C,O,N,H), or the surface is too active. In this case, we need to adjust the bond length or add constraint to the bond in relaxation.
+  - Coupling: Bad initial structure, two fragments are too close. We should move them more far apart.
+
+We usually cannot determine the real cause of failure, we need to sample from the trajectory, and at the same time retry the failed calculation by all kinds of methods.
+
+Use `scripts/check_traj.py` to check the trajectory:
 ```python
 python3 check_traj.py -i ini_opt.traj \
   --json ini.json opt --ads_indices "27,28" 
@@ -137,9 +172,8 @@ python3 check_traj.py -i ini_opt.traj \
 - starting_index: From which step the abnormal structure starts to appear.
 - steps_span: The number of steps in which abnormal structure persists. If "persistent" is false, this value is null.
 
-**NOTE: Detaching from the surface is corrected behavior for physical adsorption molecules, for example saturated molecules CH4, N2, H2 and CO2 on inert surfaces such as Cu.**
 
-Use `scripts/extract_frames.py` to extract structures from the traj file and label them by DFT. The sampling points are centered around the starting point of persistent abnormal frames, so that MLFF can describe the abnormal trajectory:
+Use `scripts/extract_frames.py` to extract 3~5 structures from the traj file and label them by DFT. The sampling points are centered around the starting point of persistent abnormal frames, so that MLFF can describe the abnormal trajectory:
 ```bash
 # We extract structures from the part where abnormal frames persist.
 # Extract structures before and after the starting point.
@@ -158,19 +192,21 @@ done
 ```
 The extracted `extxyz` contains geometry only, energies and forces evaluated by the MLFF are not copied, so the file can be sent to DFT without stale labels. 
 
-If abnormal frames are adsorbate atoms dissociation or combination (the connection matrix changed), additionally rerun the structure relaxation by applying constraints on the bond.
-```bash
-python3 run_ase_neb_with_dpa.py --fmax 0.08 --nsteps 150 \
-    --pt frozen.pt2 \
-    --save_name ${name}_fixbond_ini \
-    opt --infile ${poscar_ini} --ads_indices "indices..." --bond "id1,id2"  
-```
-X-H bonds (X=C,O,N,H) are usually weak, if the surface is active, X-H bonds is easy to dissociate during relaxation. Because we don't know if the relaxation failed due to insufficient MLFF accuracy or the structure itself (that is, the intrinsic problem of the structure, e.g, the bond is too weak), so we sample from the failed trajectory and rerun it by fixing the bond length at the same time.
-
+We also need to retry the calculation by adjusting the initial structure or applying constraints. 
+- For adsorbates expected chemical adsorption, try to move adsorbates closer to the surface.
+- For fragments incorrectly coupled, move them more apart.
+- For the bond broken in relaxation, add constraint on it 
+  ```bash
+  python3 run_ase_neb_with_dpa.py --fmax 0.08 --nsteps 150 \
+      --pt frozen.pt2 \
+      --save_name ${name}_fixbond_ini \
+      opt --infile ${poscar_ini} --ads_indices "indices..." --bond "id1,id2"  
+  ```
+  If converge, use the relaxed structure as starting point to run the calculation again with the bond constraint removed.
 
 #### 1.5 Repeat 2,3,4
 
-When DFT job is done, we get another training dataset, say "dataset2_IS_FS.hdf5". Then we finetune a new MLFF with "dataset1_IS_FS.hdf5" and "dataset2_IS_FS.hdf5" from scratch. This guarantees that both datasets are used in the same number of epoches during training and avoid overfitting.
+After labelling the extract structures from trajectories, we get another training dataset, say "dataset2_IS_FS.hdf5". Then we finetune a new MLFF with "dataset1_IS_FS.hdf5" and "dataset2_IS_FS.hdf5" from scratch. This guarantees that both datasets are used in the same number of epoches during training and avoid overfitting.
 ```bash
 python3 get_input_json.py --training_data_path "dataset1_IS_FS.hdf5,dataset2_IS_FS.hdf5" --training_natoms <Set appropriate value here>
 ```
@@ -234,7 +270,10 @@ This script calculates the largest force perpendicular to the path (the spring f
 You can use the relaxed IS and FS in step 1 as starting point and rerun structure relaxation by the new MLFF, and then make NEB interpolation. But this usually makes no difference because IS and FS are more easily to describe than TS, the relaxed IS and FS from step 1 are usually very close to the true relaxed IS and FS.
 
 #### 2.4 Check the NEB trajectory and extract structures
-We do the same as IS and FS relaxation, check NEB trajectory, extract structures and then label them by DFT. 
+
+Similar with IS and FS relaxation, NEB calculations may fail because of insufficient MLFF accuracy or the intrinsic problem of NEB itself (e.g, path distortion, see below). We can't determine the real cause, so we need to sample from the trajectory, and at the same time, retry NEB with all kinds of methods.
+ 
+Use `check_traj.py` to check the NEB results
 ```bash
 python3 check_traj.py -i r13_neb.traj --json r13.json neb
 ```
@@ -250,12 +289,12 @@ If the NEB trajectory is problematic, e.g., the path is distorted during relaxat
   ...
 ]
 ```
-"pdi" is path distortion index, describes the severity of neb path distortion. We should extract frames before and after the persistent distorted NEB frames (the index are the actual NEB steps, not the index of frames in the traj file).
+"pdi" is path distortion index, describes the severity of neb path distortion. We should extract frames before and after the starting point of persistent distorted NEB frames (the index are the actual NEB steps, not the index of frames in the traj file), usually 3 frames are enough, because there will be 3*N_images structures.
 ```bash
 # Extract the intermediate NEB images from the traj.
 # centered around the starting point of distorted pathes
 # Two endpoints of every NEB path are ignored, they are fixed IS and FS.
-python extract_frames.py -i r13_neb.traj -o frames.extxyz --neb --indices "4,8,12" 
+python extract_frames.py -i r13_neb.traj -o frames.extxyz --neb --indices "3,8,13" 
 
 # Convert frames.extxyz to POSCARs
 for p in POSCAR_*
@@ -309,8 +348,6 @@ python3 run_ase_neb_with_dpa.py \
     --pt frozen.pt2 --fmax 0.08 --nstep 300 --save_name scan_pes \
     scan_neb --scan_ini POSCAR_ini --scan_fin POSCAR_fin --bond "10,12"
 ```
-Because we don't know if the NEB calculation failed due to insufficient MLFF accuracy or NEB path distortion (that is, the intrinsic problem of NEB), so we sample from the failed NEB trajectory and retry by these methods at the same time.
-
 NOTE: PES scanning is our last remedial method if both re-interpolation and dimer fails. If you use `--scan_path` option, to save computational cost, generate the path by large spacing.
 ```python
 python3 neb_make.py --ini POSCAR_ini_relaxed --fin POSCAR_fin_relaxed --spacing 0.75 --exyxyz neb_path.extxyz
@@ -322,6 +359,24 @@ Collect all the IS, FS and NEB datasets ('dataset*_IS_FS.hdf5', 'dataset*_NEB.hd
 
 ### How to decrease the computation load
 Even though we accelerate the calculation with MLFF, the DFT labelling might be heavy for complex surface. For a step surface, there may be more than 5 different kinds of sites,  then for the co-adsorption of CO+O, there will be 10+ possibilities. However, these configs are not essentially different, when building the initial dataset, we can just select a part of them, e.g. 5 of 10. After we get the finetuned MLFF, run structure relaxation and NEB on all the configurations. The remaining procedure is the same sampling → finetuing → run relaxation and NEB loop.
+```python
+from pathlib import Path
+from random import sample
+from ase.io import read, write
+# 0.5 ~ 0.75, determine it by estimating the total computational cost
+selection_ratio = 0.75 
+# Suppose these extxyz files contains the extracted NEB path, we need to label them by DFT
+atoms_list = []
+for extxyz in Path("./path/to/all/the/structures").glob("*.extxyz"):
+    if extxyz.is_file():
+        atoms_list.extend(read(extxyz, index=':'))
+n_items = len(atoms_list)
+selected_indices = sample(range(n_items), int(selection_ratio*n_items))
+for i, j in enumerate(selected_indices):
+    write(f"POSCAR_{j}", atoms_list[i])
+# prepare single point vasp input for POSCAR_*
+# ...
+```
 
 ## Workflow for general systems
 If you only want to run MD or calculate the state of equation (EOS) of a system, the workflow is much simpler.
@@ -420,9 +475,6 @@ tail -n 15 infer_val_log
 ```
 If the precision does not reach the target, we then sample structures by MD using the **finetuned MLFF** and label them by DFT. Repeat these steps to improve the MLFF iteratively, until we reaches the target precision.
 
-## Finetune the force field for different systems respectively
-To ensure the accuracy of finetuning, we perform the active learning separately for different systems. The criterias to dividing different systems are element compositions or chemical properties of the system. For example, Fe(110), Fe(111) and Fe(211) are taken as the same systems, while Cu(111) and Pt(111) are different systems. For alloy surfaces, for example, NiCu, NiCo and NiPt, three surfaces based on Ni, they only underwent elemental substitution therefore can be regarded as the same system.
- 
 
 ## Practical suggestions for file and state management
 

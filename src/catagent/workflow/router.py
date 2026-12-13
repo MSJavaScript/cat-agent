@@ -228,7 +228,7 @@ async def router(state:WorkflowState, config:RunnableConfig):
     update_step_results = dict()
 
     update_failed_steps = dict()
-    message_for_failed_steps = "Correction request from Router:\nThe following steps may failed. If it really failed, please analyze the problem and fix it, and update `state.md`. To retry, you have two choices: (1) Revise the step solution and set status = 'pending', this can reuse chat history of StepNode but likely pollute the context and make StepNode fail again. (2) Set the old step status = 'deleted' to delete it, and create a new 'pending' step (call `create_step`) with different `step_id`. In this case, you must call `set_step_dependence` to set the workflow dependence. \n\n"
+    message_for_failed_steps = "Correction request from Router:\nThe following steps may failed. If it really failed, please analyze the problem and fix it, and update `state.md`. To retry, you have two choices: (1) Revise the step solution and set status = 'pending', this can reuse chat history of StepNode but likely pollute the context and make StepNode fail again. (2) Set the old step status = 'deleted' or 'failed' to delete it, and create a new 'pending' step (call `create_step`) with different `step_id`. In this case, you must call `set_step_dependence` to set the workflow dependence. \n\n"
 
     update_success_steps = dict()
     message_for_success_steps = "Status logging request from Router:\n The following steps complete successfully. Please call `set_step_status` to set their status = 'done' so that subsequent steps can be prepared, and log the status in `state.md`.\n\n"
@@ -258,7 +258,7 @@ async def router(state:WorkflowState, config:RunnableConfig):
         assert key in steps
         if result.status == "error":
             update_step_results[key] = {"processed": True}
-            steps_view[key]["status"] = "deleted"
+            steps_view[key]["status"] = "failed"
             update_failed_steps[key] = steps_view[key]
             message_for_failed_steps += f"step_id: {key}\nworkdir:{steps[key].workdir}\nsummary and error messages:{result.summary}\n\n"
         elif result.status == "success":

@@ -27,7 +27,8 @@ This collection have tools which can generate, edit and visualize the reaction n
 
 
 - `create_reaction_system`: Call this tool firstly, you should create a reaction system before generating and editing reaction network. Only reactants and products of **total** reaction are needed. For example, for reaction "NO + H <-> NH3, H2, H2O", only need molecules "NO, N, NH3, H2, H2O".
-- `generate_elementary_steps`(HITL): Generate **all the intermediate fragments** and elementary reactions satisfying certain constraints. 
+- `generate_elementary_steps`(HITL): Generate **all the intermediate fragments** and elementary reactions satisfying certain constraints.  For example, the max(min) total number of atoms in an intermediate, the max(min) number of of atoms of each element in an intermediate. If the reactant does not satisfy the constraint, that will be allowed. For example, in reaction "CH4+CO2<->2 * H2 + 2* CO", if we set `max_natoms = {O:1}`, then CO2* is also allowed. Be careful to set the constraints, or no reactions will be generated. For example, if you set `min_natoms_tot=2` for the reaction "CH4+CO2<->2 * H2 + 2* CO", then nothing can be generated, all reactions are forbidden because molecules cannot dissociate (violating `min_natoms_tot=2` constraint).
+
 - `render`: Render the reactions and intermediates into png pictures. The user should inspect these pictures to determine which reactions and intermediates will be deleted.
 - `delete_species`(HITL): Delete intermediates from the system. 
 - `delete_reactions`(HITL): Delete reactions from the system.

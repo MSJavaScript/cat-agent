@@ -14,43 +14,67 @@ from ..agent import create_catagent
 from .checkpointer import PrunableAsyncSqliteSaver
 from .skills import load_skill_index
 
+# Default LLM context window in K tokens (200K).  LangChain reads the actual
+# limit from the model's ``profile["max_input_tokens"]``.
+DEFAULT_CONTEXT_WINDOW_K = 200
+
 
 def create_llm_model(
     model_type: Literal["glm", "deepseek", "qwen"],
     model_name: str,
     base_url: str,
     api_key: str,
+    context_window_k: int | None = DEFAULT_CONTEXT_WINDOW_K,
     **kwargs,
 ):
-    """Create the LangChain chat model selected by ``model_type``."""
+    """Create the LangChain chat model selected by ``model_type``.
+
+    ``context_window_k`` is the model's context window in K tokens (200 means
+    200K).  It is published through the LangChain model profile so features
+    such as summarization middleware can size their token budget correctly.
+    """
     if model_type == "glm":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(
+        model = ChatOpenAI(
             model=model_name,
             api_key=api_key,
             base_url=base_url,
             **kwargs,
         )
-    if model_type == "deepseek":
+    elif model_type == "deepseek":
         from langchain_deepseek import ChatDeepSeek
 
-        return ChatDeepSeek(
+        model = ChatDeepSeek(
             model=model_name,
             api_key=api_key,
             base_url=base_url,
             **kwargs,
         )
-    if model_type == "qwen":
+    elif model_type == "qwen":
         from langchain_qwq import ChatQwen
 
-        return ChatQwen(
+        model = ChatQwen(
             model=model_name,
             base_url=base_url,
             api_key=api_key,
             **kwargs,
         )
-    raise ValueError(f"Unsupported model type {model_type!r}.")
+    else:
+        raise ValueError(f"Unsupported model type {model_type!r}.")
+
+    if context_window_k is not None:
+        if context_window_k <= 0:
+            raise ValueError(
+                f"context_window_k must be positive, got {context_window_k!r}."
+            )
+        # Merge instead of replacing the profile: known models already carry
+        # entries such as ``tool_calling`` that the rest of the stack may read.
+        profile = dict(getattr(model, "profile", None) or {})
+        profile["max_input_tokens"] = int(context_window_k) * 1024
+        model.profile = profile
+
+    return model
 
 
 def _infer_model_type(model_name: str) -> Literal["glm", "deepseek", "qwen"]:
@@ -82,6 +106,7 @@ async def build_runtime(
     db_path: str,
     job_manager_url: str,
     skill_index_json: str | None = None,
+    context_window_k: int | None = DEFAULT_CONTEXT_WINDOW_K,
 ):
     """Create the model, checkpointer and compiled workflow.
 
@@ -105,6 +130,7 @@ async def build_runtime(
             model_name=model_name,
             base_url=os.getenv("BASE_URL"),
             api_key=os.getenv("API_KEY"),
+            context_window_k=context_window_k,
         )
 
         _ensure_parent_dir(db_path)

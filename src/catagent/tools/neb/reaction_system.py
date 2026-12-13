@@ -172,7 +172,9 @@ class ReactionSystemToolSets:
             '''
             NOTE: You should firstly call `pause_to_ask` to ask the user to specify the args of this tool.
 
-            Generate intermediate species and elementary steps satisfying certain constraints. Generate two files: a json file containing the information of reaction system and a `intermediates.extxyz` file containing all the species. The json file has 3 fields:
+            Generate intermediate species and elementary steps satisfying certain constraints. Be careful to set the constraints or no reactions will be generated. For example, if you set `min_natoms_tot=2` for reaction "CH4+CO2<->2 H2 + 2*CO", then nothing can be generated, all reactions are forbidden because molecules cannot dissociate (violating `min_natoms_tot=2` constraint).
+            
+            Generate two files: a json file containing the information of reaction system and a `intermediates.extxyz` file containing all the species. The json file has 3 fields:
             - n_reactions: The number of reactions.
             - n_species: The number of intermediate species.
             - reactions: A dict list, contains information of each reaction.

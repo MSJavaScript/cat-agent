@@ -37,6 +37,9 @@ async def run_server(args) -> None:
     recursion_limit = getattr(args, "recursion_limit", None)
     if recursion_limit is not None:
         app_kwargs["recursion_limit"] = recursion_limit
+    context_window_k = getattr(args, "context_window_k", None)
+    if context_window_k is not None:
+        app_kwargs["context_window_k"] = context_window_k
     app = await _build_app(**app_kwargs)
     import uvicorn
 

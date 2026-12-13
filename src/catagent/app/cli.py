@@ -90,6 +90,9 @@ async def run_cli(args) -> None:
     skill_index_json = getattr(args, "skill_index_json", None)
     if skill_index_json:
         runtime_kwargs["skill_index_json"] = skill_index_json
+    context_window_k = getattr(args, "context_window_k", None)
+    if context_window_k is not None:
+        runtime_kwargs["context_window_k"] = context_window_k
     catagent, httpx_client, db_conn = await build_runtime(**runtime_kwargs)
 
     thread_id = args.thread_id or f"cli-{uuid.uuid4()}"

@@ -297,16 +297,25 @@ class JobManager:
         # can return the existing remote job after a crash, while an explicit
         # retry (attempt + 1) is allowed to start a fresh run.
         idempotency_key = f"{req.job_uuid}:g{group_index}:a{attempt}"
-        return await provider.submit(JobSetting(
-            job_name=meta_data.get("job_name", idempotency_key),
-            local_dir=group_local_dir,
-            remote_dir=remote_dir,
-            result_patterns=req.result_patterns,
-            provider_name=req.provider_id,
-            job_env_name=req.job_env_name,
-            access_remote_dirs=meta_data.get("access_remote_dirs"),
-            resource_name=meta_data.get("resource_name"),
-            idempotency_key=idempotency_key))
+        for delay in self.retry_job_download:
+            try:
+                response = await provider.submit(JobSetting(
+                    job_name=meta_data.get("job_name", idempotency_key),
+                    local_dir=group_local_dir,
+                    remote_dir=remote_dir,
+                    result_patterns=req.result_patterns,
+                    provider_name=req.provider_id,
+                    job_env_name=req.job_env_name,
+                    access_remote_dirs=meta_data.get("access_remote_dirs"),
+                    resource_name=meta_data.get("resource_name"),
+                    idempotency_key=idempotency_key))
+                return response
+            except Exception as e:
+                logger.error(f"Failed to submit job {e}.")
+            await asyncio.sleep(delay)
+        else:
+            raise RuntimeError("Cannot submit jobs.")
+        
 
 
     async def cancel_job(self, job_uuid:str):

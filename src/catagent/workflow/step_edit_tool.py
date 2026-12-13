@@ -31,12 +31,12 @@ def get_steps_layout(runtime:ToolRuntime[Any]):
 @tool
 def set_step_status(runtime:ToolRuntime[Any], 
                     step_id:str,
-                    status:Literal["pending", "done", "running", "deleted"]):
+                    status:Literal["pending", "done", "deleted", "failed"]):
     '''
-    Set the status of a step. Orchestrator shouldn't set the status of a step to be "running" by itself, router will do this.
+    Set the status of a step. Orchestrator shouldn't set the status of a step to be "running" by itself, router will do this. 
     Args:
         step_id: Unique id of the step.
-        status: Step status. Set a step to "deleted" to delete a step.
+        status: Step status. Set a step to "deleted" to delete a step. 
     '''
     steps = runtime.state["steps"]
     if not step_id in steps:

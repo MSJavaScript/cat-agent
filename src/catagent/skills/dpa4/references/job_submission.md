@@ -39,3 +39,17 @@ Some notes:
 - description: Should include versions of deepmd-kit and checkpoint file. 
 - use_gpu: Always true. 
 - workload: Average workload of each job. For MLFF finetuning, training and MD, this can be "medium" or "high". For NEB and structure relaxation, "low" or "mini" is more reasonable, because MLFF is very fast.
+
+## Use DPA with ASE
+ASE only reads the frozen model, to use DPA with ASE, you should copy `frozen.pt2` (`frozen.pth` for older DPA version) to the job workdir.
+```bash
+python3 -c "import deepmd"
+if [ $? -ne 0 ]
+then
+    echo "deepmd does not exist"
+    exit 1
+fi
+# Suppose run_opt.py is a script running structure relaxation with DPA
+# Before submit the job, copy frozen.pt2 to the job dir.
+python3 run_opt.py --pt frozen.pt2 --infile POSCAR #...
+```

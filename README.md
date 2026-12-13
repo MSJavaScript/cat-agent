@@ -491,6 +491,23 @@ more supersteps overall, and a long job wait is not a superstep. Hitting the
 limit raises `GraphRecursionError`; the server reports it as an error payload
 and the CLI prints it.
 
+### Context window
+
+`--context-window K` sets the LLM's context window in thousands of tokens
+(default `200`, i.e. 200K). It is available on `catagent cli`, `catagent server`
+and `python -m catagent.app`, and is published as the model profile's
+`max_input_tokens` so LangChain features that size against the context window
+(for example summarization middleware) see the correct limit:
+
+```bash
+catagent server --context-window 128 ...
+catagent cli --context-window 128 ...
+```
+
+The value is metadata only; it does not truncate prompts by itself. Use it when
+the endpoint serves a model whose context window differs from the provider's
+built-in profile (custom deployments usually have no profile at all).
+
 ### Project workdir
 
 Every thread has one **project workdir**. It is the boundary for both the

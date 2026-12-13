@@ -23,7 +23,7 @@ ENCUT = 400
 PREC = Normal
 ALGO = Fast
 EDIFF = 1.0e-5
-NELM = 120 # Usually need more electronic steps
+NELM = 120    # Usually need more electronic steps
 # NOTE: Do not set NCORE or NPAR for very small systems
 # such as a single molecule
 NCORE = 4  # or 2
@@ -101,6 +101,12 @@ done
 # You can use grep to check the order of the elements in POTCAR
 # make sure they are the same as in POSCAR
 grep TITEL POTCAR | awk '{print $4}'
+
+# You can also use check_poscar_potcar.py
+python3 check_poscar_potcar.py POSCAR POTCAR
+# If consistent, will print "Validation pass"
+# If not, it will print diagnose message to tell the inconsistency results from 
+# inconsistent elements order or the number of elements groups
 ```
 
 ## Notes and practical tips
@@ -119,6 +125,7 @@ Below are the related scripts in `scripts` dir. Run these scripts without parame
 | ---- | ---- |
 |generate_kpoints.py| Generate KPOINTS |
 |recommend_potcar.py|Print recommended POTCAR names|
+|check_poscar_potcar.py| Check if POSCAR and POTCAR are consistent|
 
 ## References
 | Name | Purpose|
