@@ -31,6 +31,7 @@ import numpy as np
 from ase import Atoms
 from ase.calculators.singlepoint import SinglePointCalculator
 from ase.io import read, write
+from ase.geometry import find_mic
 
 LOG = logging.getLogger("gather_dft_results")
 
@@ -230,8 +231,13 @@ def _displacements(
 ) -> np.ndarray:
     """Minimum-image displacements (cartesian) between one new and K kept structures."""
     delta = frac_new[None, :, :] - frac_kept
-    delta -= np.round(delta)
-    return np.einsum("kna,kab->knb", delta, cells_kept)
+    delta -= np.round(delta)                       # 先折回主胞，仅作数值预处理
+    cart = np.einsum("kna,kab->knb", delta, cells_kept)   # (K, N, 3)
+
+    out = np.empty_like(cart)
+    for k in range(cart.shape[0]):
+        out[k], _ = find_mic(cart[k], cells_kept[k], pbc=True)
+    return out
 
 
 def _distance(cart: np.ndarray, metric: str) -> np.ndarray:

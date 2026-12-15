@@ -206,29 +206,32 @@ class JobManager:
                 else:
                     raise RuntimeError(f"Agent can not preprocess the job {req}.")
 
-                # 确定作业的分组。批量作业会被拆分成若干组，每组单独提交到远端，
+                # 确定作 业的分组。批量作业会被拆分成若干组，每组单独提交到远端，
                 # 对应一个remote_id和remote_dir。单个作业视为只有一个组的特例。
                 preprocessing_output = response.get("preprocessing_output")
                 if preprocessing_output["batch_job"]:
-                    wildcard = preprocessing_output.get("group_dirs") or ['*']
-                    group_local_dirs = []
-                    for item in wildcard:
-                        if '*' in item:
-                            names = [name for name in glob.glob(os.path.join(req.local_dir, item)) if os.path.isdir(name)]
-                            if len(names) == 0:
-                                raise RuntimeError(f"no group dirs match '{item}' in {req.local_dir}.")    
-                            group_local_dirs.extend(names) 
-                        else:
-                            p = os.path.join(req.local_dir, item)
-                            if not os.path.isdir(p):
-                                raise NotADirectoryError(f"{p} is not a directory.")
-                            group_local_dirs.append(p)
-                    
-                    group_local_dirs = sorted(group_local_dirs)
-                    n_groups = preprocessing_output.get("n_groups")
-                    if n_groups and n_groups != len(group_local_dirs):
-                        logger.warning(f"Job {req.job_uuid}: agent reported n_groups={n_groups}, "
-                                       f"but found {len(group_local_dirs)} group dirs.")
+                    wildcard = preprocessing_output.get("group_dirs")
+                    if not wildcard:
+                        if os.path.isfile(os.path.join(req.local_dir, 'run.sh')):
+                            group_local_dirs = [req.local_dir]
+                    else:
+                        group_local_dirs = []
+                        for item in wildcard:
+                            if '*' in item:
+                                names = [name for name in glob.glob(os.path.join(req.local_dir, item)) if os.path.isdir(name)]
+                                if len(names) == 0:
+                                    raise RuntimeError(f"no group dirs match '{item}' in {req.local_dir}.")    
+                                group_local_dirs.extend(names) 
+                            else:
+                                p = os.path.join(req.local_dir, item)
+                                if not os.path.isdir(p):
+                                    raise NotADirectoryError(f"{p} is not a directory.")
+                                group_local_dirs.append(p)
+                        group_local_dirs = sorted(group_local_dirs)
+                        n_groups = preprocessing_output.get("n_groups")
+                        if n_groups and n_groups != len(group_local_dirs):
+                            logger.warning(f"Job {req.job_uuid}: agent reported n_groups={n_groups}, "
+                                        f"but found {len(group_local_dirs)} group dirs.")
                 else:
                     group_local_dirs = [req.local_dir]
 

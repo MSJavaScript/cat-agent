@@ -9,22 +9,18 @@ python3 neb_make.py --ini POSCAR_ini --fin POSCAR_fin --nimages 5 --exyxyz neb_p
 from ase.io import read, write 
 from ase.mep import NEB 
 import numpy as np
+from ase.geometry import find_mic
 import argparse, os
 
 
 def get_structures_distance(atoms1, atoms2)->float:
     if len(atoms1)!= len(atoms2):
-        return -1.0
-    cell1 = atoms1.get_cell()
-    cell2 = atoms2.get_cell()
-    if not np.all(np.isclose(cell1, cell2)):
-        return -1.0
-    frac1 = atoms1.get_scaled_positions()
-    frac2 = atoms2.get_scaled_positions()
-    diff_frac = frac1 - frac2
-    diff_frac[diff_frac > 0.5] -= 1.0
-    diff_frac[diff_frac < -0.5] += 1.0
-    diff_cart = np.matmul(diff_frac, cell1)
+        raise ValueError("The number of atoms in two structures are not the same.")
+    cell = atoms1.get_cell()
+    if not np.all(np.isclose(atoms2.get_cell(), cell)):
+        raise ValueError("The cells of two structures are not the same.")
+    diff_cart = find_mic(atoms1.get_positions() - atoms2.get_positions(), 
+                         cell, pbc=True)[0]
     return np.sum(diff_cart**2.0) ** 0.5 
 
 parser = argparse.ArgumentParser(description='Make an initial guess of NEB path from initial and final state. NOTE: The atomic indices in IS and FS must be matched.')

@@ -170,13 +170,13 @@ def init_planner_tool(model:BaseChatModel):
     def register_raw_plan(runtime:ToolRuntime[Any],
                           raw_plan_id: str,
                           action:Literal["append", "replace"] = "append",
-                          depend_on_external:List[List[str]] = None,
+                          depend_on_existing_stepids:List[List[str]] = None,
                           raw_step_indices_group:List[List[int]|int] = None,
                           step_ids_group:List[List[str]|str] = None): 
         '''
         Register a raw plan. After registration, this raw plan will be automatically deleted.
         
-        For `"append"` mode, use `depend_on_external` to set the external dependence of each raw step. For example, if raw step 0 depends `"plan-1:step-1:xxx", "plan-2:step-2:yyy"`, then the first list of `depend_on_external` should be `["plan-1:step-1:xxx", "plan-2:step-2:yyy"]`. If a step depend the whole plan-x, just set `["plan-x"]`
+        For `"append"` mode, use `depend_on_existing_stepids` to set the external dependence of each raw step. For example, if raw step 0 depends `"plan-1:step-1:xxx", "plan-2:step-2:yyy"`, then the first list of `depend_on_existing_stepids` should be `["plan-1:step-1:xxx", "plan-2:step-2:yyy"]`. If a step depend the whole plan-x, just set `["plan-x"]`
          
         For `"replace"`, use `raw_step_indices_group` and `step_ids_group` to set the correspondence between raw steps and the steps to be replaced. The correspondence can ONLY be one-to-one (most recommended), many-to-one or one-to-many. Groups must be disjointed. For example, `raw_step_indices_group=[0,1]; step_ids_group=['a', 'b']` gives 0→'a', 1→'b'. `raw_step_indices_group=[[0,1],2]; step_ids_group=['a', ['b', 'c']]` gives [0,1]→'a', 2→['b', 'c']. 
         Args:
@@ -184,7 +184,7 @@ def init_planner_tool(model:BaseChatModel):
             action: registration action.
                 - "append": Append raw steps to the agent state. 
                 - "replace": Replace the steps in the agent state.
-            depend_on_external: Valid in `"append"` mode. Set the external dependence of each raw step. Each list corresponds to a raw step, each str is the `step_id` of a external step which is not contained in the current raw plan.
+            depend_on_existing_stepids: Valid in `"append"` mode. Set the dependence between raw steps and existing steps. Each list corresponds to a raw step, each str is the `step_id` of an existing step which is not contained in the current raw plan.
             raw_step_indices_group: Valid in `"replace"` mode. The group of raw step indices.
             step_ids_group: Valid in `"replace"` mode. The group of step ids. 
         '''
@@ -281,6 +281,25 @@ def init_planner_tool(model:BaseChatModel):
             plan_id_set.add(int(num))
         plan_id = max(plan_id_set) + 1 if len(plan_id_set) > 0 else 0
 
+        if depend_on_existing_stepids:
+            bad_step_id = []
+            for item in depend_on_existing_stepids:
+                for sid in item:
+                    if not ':' in sid:
+                        if not sid in plan_id_set:
+                            bad_step_id.append(sid)
+                    elif not sid in steps_keys:
+                        bad_step_id.append(sid)
+            if len(bad_step_id) > 0:
+                return Command(update={
+                                "messages": [ToolMessage(
+                                    status="error",
+                                    content=f"step ids or plan ids {bad_step_id} does not exist.",
+                                    tool_call_id=runtime.tool_call_id,
+                                    name="register_raw_plan")]
+                            })
+
+
         depend_on = {i:[] for i in range(n_steps)}
         required_by = {i:[] for i in range(n_steps)}
         topology = raw_plan.topology
@@ -303,8 +322,8 @@ def init_planner_tool(model:BaseChatModel):
 
                 _depend_on = [f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" for k in depend_on[i]] 
 
-                if depend_on_external and depend_on_external[i]:
-                    _depend_on = _depend_on + depend_on_external[i]
+                if depend_on_existing_stepids and depend_on_existing_stepids[i]:
+                    _depend_on = _depend_on + depend_on_existing_stepids[i]
 
                 _required_by = [f"plan-{plan_id}:step-{k}:{raw_plan.steps[k].name}" for k in required_by[i]]
 

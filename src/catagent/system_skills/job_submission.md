@@ -95,23 +95,21 @@ done
 You should always generate a `job_description.json` which contains the metadata of a job. This will be read by JobManager and help it to complete the `run.sh`. The format is:
 ```json
 {
-  "description":"A batch of vasp jobs to do structure relaxation.",
+  "description":"A batch of vasp jobs to do structure relaxation. NOTE for JobManager: (1) Make sure to replace the placeholders in run.sh with the actual values. (2) Be careful, don't let the numer of cores used exceeds the number of cores the machine has.",
   "job_name": "NH3-Fe-relax",
   "use_gpu": false,
   "batch_job": true,
   "n_jobs": 500,
   "workload": "medium",
   "placeholders": {
-    "np": "The number of mpi processes",
-    "model_name": "Name of pre-trained model.",
-    "model_path": "Path to the model."
+    "np": "The number pf MPI ranks"
   }
 }
 ```
 - description: Short description of the job. 
 - job_name: The job name. For a batch job, this is taken as a prefix. 
 - use_gpu: If the job requires GPU.
-- batch_job: If this is a batch job. If true, job manager will divide these jobs into several groups and submit them at the same time.
+- batch_job: If this is a batch job. If true, job manager will divide these jobs into several groups and submit them at the same time. For small-scale MLFF related jobs, `false` is OK.
 - n_jobs: The total number of jobs. Equals to 1 if `batch_job` is `false`.
 - workload: Estimation of the average workload for each job. Possible values are "mini", "low", "medium", "high", "ultra high". 
 - placeholders: A dict containing all the placeholders in `run.sh` that must be replaced. Key is the placeholder, value is its meaning.

@@ -54,7 +54,7 @@ Run MD on rattled structures under different pressure and temperatures.
 ...
 ```
 
-The format of `report.md` (written by StepNode) is more flexible, it may log the calculation parameters, current working state and all the other informations of the current step. For example, the `report.md` below records the analysis result of a data file and the status of job submission (use `edit_file` tool to write texts with timestamp):
+The format of `report.md` (written by StepNode) is more flexible, it may log the calculation parameters, current working state and all the other informations of the current step. For example, the `report.md` below records the analysis result of a data file and the status of job submission:
 ```md
 # report: step0_init_MD
 

@@ -633,6 +633,13 @@ def _require_file(path: str) -> None:
 # read_file
 # ---------------------------------------------------------------------------
 
+@tool 
+def get_timestamp() -> str:
+    '''
+    Return the timestamp of current moment.
+    '''
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
 @tool
 def read_file(
     runtime:ToolRuntime[Any],
@@ -835,8 +842,7 @@ def edit_file(
     new_string: Optional[str] = None,
     replace_all: bool = False,
     expected_hash: Optional[str] = None,
-    expected_old_text: Optional[str] = None,
-    add_timestamp: bool = False,
+    expected_old_text: Optional[str] = None
 ) -> dict:
     '''
     Edit a text file. PREFERRED: pass `old_string`/`new_string` for an exact
@@ -869,7 +875,6 @@ def edit_file(
             stale hash is only a warning if the anchor still matches uniquely.
         expected_old_text: Optional guard for line-range 'replace': refuse the
             edit if the current text of the range differs.
-        add_timestamp: Prefix the first inserted line with a timestamp.
 
     Returns:
         On success: the new `file_hash` for the next edit, `changed_range`,
@@ -905,7 +910,7 @@ def edit_file(
             "this guard prevents an omitted argument from wiping content."
         )
 
-    content = _with_timestamp(_normalize_content(lines), add_timestamp)
+    content = _normalize_content(lines)
 
     # ---- overwrite / create ------------------------------------------------
     if mode == "overwrite":

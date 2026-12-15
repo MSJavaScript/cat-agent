@@ -13,7 +13,7 @@ from catagent.stepnode.models import InterruptState
 
 import httpx
 from typing import List, Annotated, Dict, Literal, Callable, Any, TypedDict 
-from catagent.tools.other.util_tools import execute_shell, edit_file, read_file
+from catagent.tools.other.util_tools import execute_shell, edit_file, read_file, get_timestamp
 from .skill_tool import init_load_skill_from_fs, get_skill_content, get_skill_summaries
 from .planner_tool import init_planner_tool
 from .job_tool import init_job_manager_tools
@@ -159,7 +159,7 @@ def create_orchestrator_agent(model:BaseChatModel,
             system_prompt += ''.join(f.readlines())
 
     tools = [execute_shell, edit_file, read_file, pause_to_ask, get_current_phase,
-             set_finalization_flag,
+             set_finalization_flag, get_timestamp,
              get_steps_layout, set_step_status, set_step_workdir,
              set_step_preparation_done, set_step_dependence,
              set_step_content, get_step_content, create_step] 

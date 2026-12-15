@@ -222,13 +222,61 @@ dim_rlx.run(fmax=fmax, steps=nsteps)
 ```
 
 ## Find TS by scanning PES
-A brute-force but effective method is PES scanning, for simple reactions such as one bond formation or breaking, we can fix the bond length and run restricted structure relaxation. 
+A brute-force but effective method is PES scanning, for simple reactions such as one bond formation or breaking, we can fix the bond length and run restricted structure relaxation. Run a series of such calculations, the structure with the highest enery is the candidate TS structure. Then we can make NEB interpolation between TS and its adjacent structures and run NEB.
 ```python
 from ase.constraints import FixBondLength
-c = FixBondLength(0, 1)
-atoms.set_constraint(c)
+from ase.optimize import FIRE, LBFGS
+from ase.mep import NEB
+from ase.io import read
+from ase.geometry import find_mic
+
+import numpy as np
+# suppose the bond bewteen atoms a1 and a2 breaks or forms in th reaction
+bond = (a1, a2)
+IS = read("POSCAR_IS")
+FS = read("POSCAR_FS")
+d_vec, _ = find_mic(IS.get_positions() - FS.get_positions(), IS.get_cell(), True)
+d = np.linalg.norm(d_vec)
+spacing_large = 0.6
+n = int(d/spacing_large) - 1
+
+images = [IS.copy()]
+images.extend([IS.copy() for _ in range(n)])
+images.append(FS.copy())
+
+neb = NEB(images, method='improvedtangent')
+neb.interpolate(method='idpp', mic=True)
+
+# Run restricted structure relaxation for each image
+max_e = -1.0e-8
+max_e_i = 0
+relaxed_images = [IS.copy()]
+for i in range(1, 1+n):
+    atoms = neb.images[i]
+    c = FixBondLength(bond[0], bond[1])
+    atoms.set_constraint(atoms.constraints + [c])
+    atoms.calc = # Set a calculator
+    opt = LBFGS(atoms, logfile=f"scan{i}.log", trajectory=f"scan{i}.traj")
+    opt.run(fmax=0.08, steps=150)
+    e = atoms.get_potential_energy()
+    relaxed_images.append(atoms.copy())
+    if e > max_e:
+        max_e = e
+        max_e_i = i
+
+relaxed_images.append(FS.copy())
+#Use adjacent images as new IS and FS
+new_IS = relaxed_images[i-1] 
+TS = relaxed_images[i]
+new_FS = relaxed_images[i+1]
+
+# make neb interpolation with smaller spacing, e.g. 0.3~0.4
+images_IS_TS = # between new_IS and TS
+images_TS_FS = # between TS and new_FS
+# omit the repeated TS point
+new_path = images_IS_TS + images_TS_FS[1:]
+# run NEB on new_path
 ```
-Run a series of such calculations, the structure with the highest enery is the candidate TS structure. Then we can make NEB interpolation between TS and its adjacent structures and run NEB.
 
 ## Frequency Analysis
 
@@ -296,6 +344,44 @@ Below are some methods you can follow to retry a failed NEB.
 2. **Adjust the IS or FS structure**. Take NEB of reaction "CH <-> C + H" as an example. In the standard FS structure, C and H should be in the relative position of their second nearest neighbors. If they are in the first nearest neighbor, they will be combined during relaxation, while if they are more far apart, there will be extra diffusion barriers and local minimums in the NEB path, these will cause NEB path distortion and make NEB fail. And this is the second (and most tedious solution), adjust the IS and FS structure to make the distance between IS and FS shorter.
 3. **Use Dimer**: Sometimes NEB cannot converge because the images are constrained by the spring force. In this case, we should use dimer method by using the result of NEB as starting point. Dimer is sensitive to the initial guess of TS structure and eigen mode, these two inputs should be selected carefully.
 4. **Scan the PES**: We can also use the brute-force PES scanning method. For example, to get the TS of reaction N2 → N + N, we can run restricted structure relaxations in which N-N bond is fixed with different lengths. Suppose we run 5 calculations, with N-N bond lengths `[1.0, 2.0, 3.0, 4.0, 5.0]`, and 3.0 is at the highest point. Then we can use 2.0 as IS, 3.0 as TS, 4.0 and FS, make NEB interpolation between them and run NEB.
+
+## How to deal with an invalid TS 
+A correct TS has one and only one imaginary vibration mode, corresponding the unstable mode along reaction coordinate. Below are some methods you can try to fix an invalid TS.
+
+1. **If TS has more than one imaginary vibration mode**: 
+    
+    By `grep cm-1 OUTCAR | grep 'f/i'` you can get the energies and wave numbers of all the modes
+    ```
+     14 f/i=    1.055254 THz     6.630354 2PiTHz   35.199473 cm-1     4.364176 meV
+     15 f/i=   28.280583 THz   177.692141 2PiTHz  943.338695 cm-1   116.959039 meV
+    ```
+    There maybe more than one imaginary mode, but it is OK if the energy of smaller mode is much less than primary one, as shown above. If the magnitudes of imaginary mode energis are comparable, we need to eliminate the wrong one. Suppose mode 15 is along reaction coordinate, mode 14 is the one need to be removed.
+    ```bash
+    python3 get_virb_mode.py --outcar OUTCAR -e 15
+    mv mode_15 MODECAR
+    python3 get_virb_mode.py --outcar OUTCAR -e 14
+
+    # Push the TS a bit along the extra imaginary mode
+    python3 << 'EOF'
+    from ase.io import read, write
+    import numpy as np
+    mode = np.loadtxt('mode_14')
+    mode /= np.linalg.norm(mode)
+    ts = read('POSCAR_TS')
+    pos = ts.get_positions()
+    delta = 0.3
+    pos += mode*0.3
+    ts.set_positions(pos)
+    write('POSCAR_TS_new', ts)
+    EOF 
+
+    # Then, run Dimer calculation with VASP or MLFF
+    # Using the MODECAR of mode 15
+    ```
+
+2. **If ths TS has no imaginary mode**: This is normal if the reaction energy profile is extremely downhill or uphill. For example, adsorption and desorption of gas molecules (no bond breaking or forming), the breaking of very weak bonds on active surfaces, some electrochemical reactions. In these cases the TS got by NEB maybe just IS or FS, we just accept such results. It's also possible that the NEB result is wrong, then we can try PES scanning, in which the bond changing is explicitly considered by restricted structure relaxation.
+
+3. **If the imaginary mode isn't along reaction coordinate**: The mode we get maybe some non-reactive modes, such as translation and rotation. In this case, try PES scanning
 
 
 ## Scripts

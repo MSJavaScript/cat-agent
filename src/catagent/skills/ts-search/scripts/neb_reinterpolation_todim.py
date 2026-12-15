@@ -78,9 +78,7 @@ inspection_params = {
 }
 
 def mic_vector(a:Atoms, b:Atoms) -> np.ndarray:
-    df = np.asarray(b.get_scaled_positions()) - np.asarray(a.get_scaled_positions())
-    df -= np.round(df)
-    return df @ np.asarray(a.get_cell())
+    return find_mic(b.get_positions() - a.get_positions(), a.get_cell(), a.pbc)[0]
 
 def path_geometry(images: List[Atoms]) -> Dict[str, Any]:
     

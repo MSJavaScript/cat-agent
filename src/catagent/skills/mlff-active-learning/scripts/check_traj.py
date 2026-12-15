@@ -49,6 +49,7 @@ from ase.neighborlist import NeighborList, natural_cutoffs
 from typing import List, Dict, Any
 import argparse, json
 import numpy as np 
+from ase.geometry import find_mic
 
 EPS = 1.0e-6
 CRITERIA: Dict[str, Dict[str, Any]] = {
@@ -79,23 +80,15 @@ CRITERIA: Dict[str, Dict[str, Any]] = {
     },
 }
 
-def get_structures_distance(atoms1: Atoms, atoms2: Atoms) -> float:
-    """
-    计算两个结构之间的距离，考虑周期性边界条件
-    """
-    if len(atoms1) != len(atoms2):
-        return np.nan
-    if atoms1.get_chemical_symbols() != atoms2.get_chemical_symbols():
-        return np.nan
-
-    cell1 = atoms1.get_cell()
-    cell2 = atoms2.get_cell()
-    if not np.all(np.isclose(cell1, cell2)):
-        return np.nan
-
-    diff = atoms1.get_scaled_positions() - atoms2.get_scaled_positions()
-    diff -= np.round(diff)
-    return float(np.sqrt(np.sum(np.matmul(diff, cell1) ** 2)))
+def get_structures_distance(atoms1, atoms2)->float:
+    if len(atoms1)!= len(atoms2):
+        raise ValueError("The number of atoms in two structures are not the same.")
+    cell = atoms1.get_cell()
+    if not np.all(np.isclose(atoms2.get_cell(), cell)):
+        raise ValueError("The cells of two structures are not the same.")
+    diff_cart = find_mic(atoms1.get_positions() - atoms2.get_positions(), 
+                         cell, pbc=True)[0]
+    return np.sum(diff_cart**2.0) ** 0.5 
 
 def get_the_number_of_images(atoms_list:List[Atoms], 
                              threshold:float=1.0e-6,
@@ -129,9 +122,7 @@ def get_the_number_of_images(atoms_list:List[Atoms],
         return -1 
 
 def mic_vector(a:Atoms, b:Atoms) -> np.ndarray:
-    df = np.asarray(b.get_scaled_positions()) - np.asarray(a.get_scaled_positions())
-    df -= np.round(df)
-    return df @ np.asarray(a.get_cell())
+    return find_mic(b.get_positions() - a.get_positions(), a.get_cell(), a.pbc)[0]
 
 
 def path_geometry(images: List[Atoms]) -> Dict[str, Any]:

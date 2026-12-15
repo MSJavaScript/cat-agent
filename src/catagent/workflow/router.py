@@ -528,9 +528,9 @@ def write_readme(workdir_path:str,
         f.write('\n')
         rules = ["You should only focus on computation task, please following the following rules:",
                  f"- Please only work in workdir {step.workdir}. You can only access files in project workdir {project_workdir} and files of provided skills. Do not access other dirs or files.",
-                 f"- If you need to submit a job, firstly write a run.sh and job_description.json. Move all the files related to the job to a separate dir, don't let them pollute your workdir (especially when you submit a batch job).",
-                 f"- Keep workdir tidy, avoid deep nesting of directories, keep the layout flat, classify the files and put them in different dir according to their purposes"
                  f"- Leave the job submission and downloading to Jobmanager, you should not care about them.",
+                 f"- If you need to submit a job, firstly write a run.sh and job_description.json. Move all the files related to the job to a separate dir, don't let them pollute your workdir (especially when you submit a batch job). Never use relative path to refer files outside job submission dir, because they won't be uploaded by jobmanager.",
+                 f"- Keep workdir tidy, avoid deep nesting of directories, keep the layout flat, classify the files and put them in different dir according to their purposes"
                  f"- Don't try to debug any repo. Focus the scientific problem and computation task.",
                  f"- Don't use curl, wget or git etc. Don't install anything by yourself. If you really need, call `pause_to_ask` to ask user for help.",
                  f"- Be concise and fast, don't do the analysis that is not asked by the user."]

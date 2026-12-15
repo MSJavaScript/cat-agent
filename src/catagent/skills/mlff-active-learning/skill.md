@@ -381,7 +381,7 @@ for i, j in enumerate(selected_indices):
 ## Workflow for general systems
 If you only want to run MD or calculate the state of equation (EOS) of a system, the workflow is much simpler.
 
-### 1. Build the initial training dataset
+### 1. Build the initial training dataset by running MD
 For bulk system, each structure should contains sufficient number of atoms (e.g. > 30), use ase `.repeat()` to enlarge the cell.
 ```bash
 python3 << 'EOF'
@@ -395,12 +395,11 @@ If there are multiple elements, use sort_elements.py to sort them, because `.rep
 ```bash
 python3 sort_elements.py -i POSCAR -o POSCAR_sorted
 ```
-
 Then rattle the cell shape and atom positions of the supercell:
 ```bash
-python3 rattle_configs.py -i POSCAR_a1_a2_a3_Si -o rattle_Si.extxyz -n 4 -c 
+python3 rattle_configs.py -i POSCAR_a1_a2_a3_Si -o rattle_Si.extxyz -n 3 -c 
 ```
-**IMPORTANT**: `rattle_configs.py` only expands the cell, to accurately reproduce the equation of state (EOS) we also need structures with a compressed cell. Firstly calculate the EOS by DFT and get the bulk modulus, then estimate the appropriate pressure we should set in NPT MD simulation.
+**IMPORTANT: `rattle_configs.py` only expands the cell, to accurately reproduce the equation of state (EOS) we also need structures with a compressed cell. Firstly calculate the EOS by DFT and get the bulk modulus, then estimate the appropriate pressure we should set in NPT MD simulation.**
 
 
 For each of the rattled structure, run NPT md to sample the system. 
@@ -413,8 +412,10 @@ for i in range(len(atoms_list)):
     write(f"POSCAR_{i}", atoms_list[i])
 EOF
 ```
-Because we don't have a finetune MLFF yet, we run MD with the pre-trained model. `run.sh` can be the following:
+Because we don't have a finetune MLFF yet, we run MD with the pre-trained model. `run.sh` can be the following: 
 ```bash
+# Path to pretained model on remote, 
+# or if exists locally, copy it job submission dir
 model=<model_path>/<model_name>
 dp --pt freeze -c ${model} -o frozen
 # suppose we get a frozen.pt2
@@ -424,7 +425,7 @@ do
     for t in t1 t2 # Temperature in K
     do
         # Pressure in GPa
-        # To describe EOS, p should be determined from the bulk modulus
+        # To describe EOS, p should be determined from the bulk modulus calculated by DFT
         for p in p1 p2 
         do
             python3 run_ase_npt_md_with_dpa.py \

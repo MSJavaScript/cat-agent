@@ -14,7 +14,7 @@ from catagent.tools.neb.neb_tool import (build_ini_fin_structures_on_surface,
 from catagent.workflow.skill_tool import get_skill_content, get_skill_summaries
 
 from catagent.tools.neb.reaction_system import ReactionSystemToolSets
-from catagent.tools.other.util_tools import execute_shell, edit_file, read_file
+from catagent.tools.other.util_tools import execute_shell, edit_file, read_file, get_timestamp
 from .models import ToolNamespace, AgentInterrupt, JobSubmission, AskForArgs, StepNodeContext
 from typing import List,  Dict,  Any, Literal, Optional, Tuple, Annotated
 import httpx, logging, uuid, os, aiofiles, json
@@ -52,7 +52,9 @@ def init_job_manager_tools(job_manager_url: str, http_client:httpx.AsyncClient):
                          result_patterns: Optional[List[str]] = None,
                          job_uuid: Annotated[Optional[str], InjectedToolArg] = None) -> Tuple[bool, Any]:
         '''
-        Submit a job to job manager. Before submitting do the following check:
+        Submit a job to job manager. Since the jobmanager can only access `local_dir`, you should copy all the files which will be used into `local_dir`, never use relative path to refer files outside `local_dir` because they won't be uploaded. 
+        
+        Before submitting do the following check:
         - There is one and only one `job_description.json` and `run.sh` in local_dir.
         - In `job_description.json`, if `batch_job = true`, `n_jobs` must be > 1.
         Args:
@@ -402,6 +404,7 @@ def get_tool_node(model:BaseChatModel,
     static_tools.append(execute_shell)
     static_tools.append(edit_file) 
     static_tools.append(read_file)
+    static_tools.append(get_timestamp)
     static_tools.append(get_skill_summaries)
     static_tools.append(get_skill_content)
     static_tools.extend(init_job_manager_tools(job_manager_url, http_client))

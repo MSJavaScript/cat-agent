@@ -1,5 +1,5 @@
 """
-Run structure relaxation, NEB, Dimer or PES scanning plus NEB with DPA force field.
+Run structure relaxation, NEB, Dimer or PES scanning plus NEB with DPA force field. Cell is fixed, corresponding to VASP ISIF = 2. To relax cell, use script "run_ase_npt_md_with_dpa.py".
 Usage:
 
 # run structure relaxation
@@ -255,17 +255,12 @@ def _get_fmax_neb(images)->float:
 
 def get_structures_distance(atoms1, atoms2)->float:
     if len(atoms1)!= len(atoms2):
-        return -1.0
-    cell1 = atoms1.get_cell()
-    cell2 = atoms2.get_cell()
-    if not np.all(np.isclose(cell1, cell2)):
-        return -1.0
-    frac1 = atoms1.get_scaled_positions()
-    frac2 = atoms2.get_scaled_positions()
-    diff_frac = frac1 - frac2
-    diff_frac[diff_frac > 0.5] -= 1.0
-    diff_frac[diff_frac < -0.5] += 1.0
-    diff_cart = np.matmul(diff_frac, cell1)
+        raise ValueError("The number of atoms in two structures are not the same.")
+    cell = atoms1.get_cell()
+    if not np.all(np.isclose(atoms2.get_cell(), cell)):
+        raise ValueError("The cells of two structures are not the same.")
+    diff_cart = find_mic(atoms1.get_positions() - atoms2.get_positions(), 
+                         cell, pbc=True)[0]
     return np.sum(diff_cart**2.0) ** 0.5 
 
 
