@@ -59,15 +59,18 @@ Take reaction CH4 + CO2 <-> 2* CO + 2* H2 as an example.
 6. When network edit complete, you can call `dump` to dump the reaction system object into a pkl file. Then call `bind_to_surface` to attach IS and FS of each elementary step to surface. At last, you should call `delete_reaction_system` to delete the object from memory.
 
 ## How do these tools work
-
 The tools mentioned above do not generate precise structures, they bind adsorbates to surface by using a virtual potential function and then perform a short structure relaxation. For example, building IS and FS of reaction CH4 <-> CH3 + H is achieved by the following steps:
 
 - Match the atomic indices between IS and FS adsorbates, CH4 and CH3 + H.
+
 - Combine IS and FS together, form a structure like
     ```
     CH3 -- CH4 -- H
     ```
     Add attractive spring forces between corresponding atoms in IS and FS and add a repulsive spring force bewteen CH3 and H fragments. After relaxation (all the fragments move as rigid body to keep the configuration of each fragment), fragments are aligned.
-- Find the unsaturated atoms (one or two) in this IS+FS complex. Given a binding site, add a attractive potential between unsaturated atoms and binding sites, add short-ranged LJ repulsive potential between the complex and the slab. Surface atoms are fixed, IS+FS complex move as rigid body. After relaxation, IS and FS are binded to the surface.
+
+- Find two binding sites to bind IS and FS: For sites in the same group or different groups, if there are two sites (i,j) satisfying `median_dist - 0.2 < d(i,j) < median_dist * 2`, then (i,j) can be used as binding sites of IS and FS. Here dist(i,j) is the distance between sites i and j; `median_dist` is the median distance between two surface atoms. For clean surface, `median_dist` is just the distance of two nearest surface atoms, which is also the distance of second nearest hollow sites (consider a flat fcc(111) surface). For two sites A and B, combinations A-A, B-B and A-B will be considered, let `n` be the number of sites groups, there will be at most `n*(n-1)/2` different configurations for each reaction. 
+
+- Find the unsaturated atoms (one or two) in the IS+FS complex. For a binding sites pair, add a attractive potential between unsaturated atoms and binding sites, add short-ranged LJ repulsive potential between the complex and the slab. Surface atoms are fixed, IS+FS complex move as rigid body. After relaxation, IS and FS are binded to the surface.
 
 All the structure building tasks are achieved by relaxing the structure under a carefully selected virtual PES, so adsorbates are not precisely binded to a selected binding site. 

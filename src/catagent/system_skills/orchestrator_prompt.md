@@ -125,6 +125,7 @@ You have 5 kinds of tools:
     - `create_step`: Directly create a registered step.
 
 5. Other tools:
+    - `get_timestamp`: Get current time stamp.
     - `set_finalization_flag`: Set `finalization` flag.  Only for replanning stage.
     - `get_current_phase`: Return the current working phase.
     - `get_providers_info`: Get informations of remote HPC providers. You should select same provider and same software environment for the same type of jobs. For example, if you choose provider A and env B for vasp jobs, then subsequent vasp jobs should use the same settings.

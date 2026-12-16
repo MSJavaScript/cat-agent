@@ -397,12 +397,12 @@ python3 sort_elements.py -i POSCAR -o POSCAR_sorted
 ```
 Then rattle the cell shape and atom positions of the supercell:
 ```bash
-python3 rattle_configs.py -i POSCAR_a1_a2_a3_Si -o rattle_Si.extxyz -n 3 -c 
+# use -c option to set the percentage of volume change when cell parameter is perturbed.
+# positive value expands the cell, negative value compresses the cell
+python3 rattle_configs.py -i POSCAR_a1_a2_a3_Si -o rattle_Si.extxyz -n 3 -c -5.0
 ```
-**IMPORTANT: `rattle_configs.py` only expands the cell, to accurately reproduce the equation of state (EOS) we also need structures with a compressed cell. Firstly calculate the EOS by DFT and get the bulk modulus, then estimate the appropriate pressure we should set in NPT MD simulation.**
 
-
-For each of the rattled structure, run NPT md to sample the system. 
+For each of the rattled structure, run MD to sample the system. 
 ```bash
 # Extract the rattled structures to POSCARs
 python3 << 'EOF'
@@ -424,21 +424,20 @@ do
     idx=${poscar#POSCAR_}
     for t in t1 t2 # Temperature in K
     do
-        # Pressure in GPa
-        # To describe EOS, p should be determined from the bulk modulus calculated by DFT
-        for p in p1 p2 
+        for p in p1 p2 # pressure in GPa
         do
-            python3 run_ase_npt_md_with_dpa.py \
+            python3 run_ase_md_with_dpa.py \
             --pt frozen.pt2 \
             --save_name MD_${idx}_${p}_${t} \
             --infile POSCAR_${idx} \
-            md -t ${t} -p ${p} \
+            md --NPT \ # or --NVT
+            -t ${t} -p ${p} \
             --dt 2.0 --nsteps 2000 --log_interval 20 
         done
     done
 done
 ```
-We loop through all the POSCARs and run MD under different temperature and pressures. Here `scripts/run_ase_npt_md_with_dpa.py` is a script for NPT MD, you should copy it to the job dir.
+We loop through all the POSCARs and run MD under different temperature and pressures. Here `scripts/run_ase_md_with_dpa.py` is a script for MD, you should copy it to the job dir.
 
 ### 2. Extract structures and label them by DFT
 We then extract structures from the `*.traj` files. 
@@ -462,7 +461,6 @@ EOF
 done
 ```
 
-
 ### 3. Finetuning
 We collect the DFT results, convert it to `hdf5` format and finetune the MLFF.
 ```bash
@@ -474,7 +472,54 @@ We get a finetuned MLFF now, the RMSE of energy and force can be get by
 ```bash
 tail -n 15 infer_val_log
 ```
-If the precision does not reach the target, we then sample structures by MD using the **finetuned MLFF** and label them by DFT. Repeat these steps to improve the MLFF iteratively, until we reaches the target precision.
+If the precision does not reach the target, we then generate rattle structures again and sample structures by MD using the **finetuned MLFF** and label them by DFT. Repeat these steps to improve the MLFF iteratively, until we reaches the target precision.
+
+### NOTE for equation of state (EOS) calculation 
+Calculating mechanical properties such as EOS, bulk modulus and elasticity modulus require accurate virial or stress. We need to sampling structures with different cell shapes. Take EOS as an example, suppose the range of volume change is [-10%, 10%], we should generate structures with various volumes:
+```bash
+for dv in -10.0 -5.0 0.0 +5.0 +10.0
+do
+  python3 rattle_configs.py \
+    -i POSCAR -o rattle_${dv}.extxyz \
+    -n 1 -c ${dv}
+  python3 - "${dv}" << 'EOF'
+from ase.io import read, write
+import sys
+write(f"POSCAR_{sys.argv[1]}", read(f"POSCAR -o rattle_${dv}.extxyz"))
+  EOF
+done
+```
+Use NVT MD to sample structures, because NPT with small `p` in fact only gives near-equilibrium structures:
+```bash
+# in run.sh
+for p in POSCAR_*
+do
+  for T in 300 1000
+  do
+    python3 run_ase_md_with_dpa.py \
+            --pt frozen.pt2 \
+            --save_name MD_${idx}_${p}_${t} \
+            --infile POSCAR_${idx} \
+            md --NVT -t ${T} \
+            --dt 2.0 --nsteps 2000 --log_interval 20 
+  done
+done
+```
+To calculate EOS with MLFF, run structure relaxation with fixed cell:
+```bash
+# Cell is fixed, analogue of VASP ISIF = 2 
+python3 run_ase_neb_with_dpa.py --fmax 0.08 --nsteps 150 \
+    --pt frozen.pt2 \
+    --save_name realx \
+    opt --infile POSCAR
+```
+or relax cell parameters but keep the cell volume fixed:
+```bash
+# relax cell constant volume, analogue of  VASP ISIF = 4 
+python3 run_ase_md_with_dpa.py --pt frozen.pth \
+    --save_name relax --infile POSCAR \
+    opt --fmax 0.05 --constant_volume
+```
 
 
 ## Practical suggestions for file and state management
@@ -521,5 +566,5 @@ Below are the related scripts in `scripts` dir. Run these scripts without parame
 |gather_dft_results.py| Collect the converged (`abs(dE) < EDIFF`), deduplicated structures from OUTCARs into an extxyz file|
 |rattle_configs.py|Perturb the structures to enlarge the configuration space; optionally push apart overlapping atoms with `--min_dist_delta`. |
 |run_ase_neb_with_dpa.py| Run structure relaxation (cell is fixed), NEB, dimer and PES scan with DPA force field|
-|run_ase_npt_md_with_dpa.py|Run structure relaxation (cell can be relaxed ) and NPT MD with DPA MLFF.|
+|run_ase_md_with_dpa.py|Run structure relaxation (cell can be relaxed ) and NPT/NVT MD with DPA MLFF.|
 |sort_elements.py| Sort the elements in a POSCAR.|

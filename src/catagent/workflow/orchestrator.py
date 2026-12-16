@@ -61,7 +61,7 @@ def set_finalization_flag(runtime:ToolRuntime[Any], finalization:bool):
     '''
     Set `finalization` flag of the agent. ONLY for replanning phase, before call this tool, please call `get_current_phase` to confirm the agent working phase. 
     Args:
-        finalization: set `True` to finalize this run.
+        finalization: set `True` to finalize this run, the whole workflow will stop.
     '''
     return Command(update={
         "finalization": finalization,

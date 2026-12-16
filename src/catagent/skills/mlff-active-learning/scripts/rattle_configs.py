@@ -5,8 +5,9 @@ Usage:
 # Generate two rattled configurations
 python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 
 
-# Generate 2*n rattled configurations, n is the number of structures in the input file, use `-c` option to perturb the cell.
-python3 rattle_configs.py -i TiO2.extxyz -o TiO2_rattle.extxyz -n 2 -c
+# Generate 2*n rattled configurations, n is the number of structures in the input file, 
+# Use `-c` option to set the percentage of volume change when cell is perturbed.
+python3 rattle_configs.py -i TiO2.extxyz -o TiO2_rattle.extxyz -n 2 -c 5.0
 
 # Also push apart overlapping atoms: no pair is left closer than
 # (covalent radius of atom 1 + covalent radius of atom 2 - 0.3 A). Recommend min_dist_delta = 0.3 ~ 0.5.
@@ -16,7 +17,7 @@ python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --min_dist_delt
 # Lift the adsorbate to vacuum. Additionally generate a structure in which z-coordinates of adsorbate atoms are added by `lift_ads`.
 python3 rattle_configs.py -i POSCAR -o POSCAR_rattle.extxyz -n 2 --lift_ads 1.0 --ads_indices "20,21,22"
 """
-
+from ase import Atoms 
 from ase.cell import Cell
 from ase.io import read, write 
 from ase.neighborlist import NeighborList, natural_cutoffs, neighbor_list
@@ -105,6 +106,27 @@ def adjust_close_atoms(atoms, delta, max_iter=200):
     return float(np.max(limit - d))
 
 
+def perturb_cell(cell:Cell, percentage:float):
+    '''
+    Randomly perturb the cell with a volume change `percentage`.
+    '''
+    if percentage < -20.0 or percentage > 20.0:
+        raise ValueError("The volume change is too large, VASP calculation won't converge!")
+    scale = (1.0 + percentage / 100.0) ** (1.0 / 3.0)
+    strain = np.random.uniform(-1.0, 1.0, (3, 3))
+    strain = 0.5 * (strain + strain.T)
+    strain -= np.eye(3) * np.trace(strain) / 3.0
+    max_abs = np.max(np.abs(strain))
+    if max_abs > 0.0:
+        amplitude = max(abs(percentage) / 100.0, 0.01)
+        strain *= amplitude / max_abs
+        eigvals, eigvecs = np.linalg.eigh(strain)
+        deformation = eigvecs @ np.diag(np.exp(eigvals)) @ eigvecs.T
+    else:
+        deformation = np.eye(3)
+
+    base = cell.copy().array * scale
+    return Cell(base @ deformation)
 
 parser = argparse.ArgumentParser(description="Perturb atomic positions and cell parameters of a structure.")
 parser.add_argument("-i", "--infile", type=str, required=True, help="Input structure, should be POSCAR, CONTCAR or extxyz file.")
@@ -112,8 +134,9 @@ parser.add_argument("-o", "--outfile", type=str, required=True, help="Name of an
 parser.add_argument("-n", "--n_perturb", type=int, default=1, help="The number of perturbed structures generated from one input structure. Default 1.")
 
 parser.add_argument("-c", "--cell_perturb", 
-                    action="store_true", 
-                    help="If the cell is perturbed.")
+                    type=float,
+                    default=0.0, 
+                    help="Percentage change in cell volume, positive value expand the cell, negative value compress the cell.")
 
 parser.add_argument("--dx", type=float, 
                     default=0.25, 
@@ -190,16 +213,17 @@ for atoms in input_structs:
     for i in range(n_perturb):
 
         cell = atoms.get_cell()
-        if args.cell_perturb:
-            a,b,c,_,_,_ = cell.cellpar()
-            s = ((1 + abs(args.dv)) ** (1.0/3.0) - 1.0)*max(a,b,c)
-            for j in range(max_try):
-                new_cell = Cell(cell + (np.random.random((3,3))-0.5)*s)
-                if abs(new_cell.volume - cell.volume)/cell.volume < abs(args.dv):
-                    cell = new_cell
-                    break 
-            else:
-                cell = new_cell
+        if abs(args.cell_perturb) > 0.01:
+            cell = perturb_cell(cell, args.cell_perturb)
+            # a,b,c,_,_,_ = cell.cellpar()
+            # s = ((1 + abs(args.dv)) ** (1.0/3.0) - 1.0)*max(a,b,c)
+            # for j in range(max_try):
+            #     new_cell = Cell(cell + (np.random.random((3,3))-0.5)*s)
+            #     if abs(new_cell.volume - cell.volume)/cell.volume < abs(args.dv):
+            #         cell = new_cell
+            #         break 
+            # else:
+            #     cell = new_cell
         
         atoms_new = atoms.copy()
         atoms_new.set_constraint([])

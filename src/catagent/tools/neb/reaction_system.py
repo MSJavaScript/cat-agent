@@ -172,7 +172,9 @@ class ReactionSystemToolSets:
             '''
             NOTE: You should firstly call `pause_to_ask` to ask the user to specify the args of this tool.
 
-            Generate intermediate species and elementary steps satisfying certain constraints. Be careful to set the constraints or no reactions will be generated. For example, if you set `min_natoms_tot=2` for reaction "CH4+CO2<->2 H2 + 2*CO", then nothing can be generated, all reactions are forbidden because molecules cannot dissociate (violating `min_natoms_tot=2` constraint).
+            Generate intermediate species and ONE bond forming or breaking elementary steps satisfying certain constraints. For composite reactions such as (1) Boudouard: CO + CO <-> C + CO2 and (2) Protonation dehydration reaction: NH2OH + H <-> NH2 + H2O, call `merge_reactions` to merge related reactions to generate them.
+
+            Be careful to set the constraints, or no reactions will be generated. For example, if you set `min_natoms_tot=2` for reaction "CH4+CO2<->2 H2 + 2*CO", then nothing can be generated, all reactions are forbidden because molecules cannot dissociate (violating `min_natoms_tot=2` constraint).
             
             Generate two files: a json file containing the information of reaction system and a `intermediates.extxyz` file containing all the species. The json file has 3 fields:
             - n_reactions: The number of reactions.
@@ -263,18 +265,15 @@ class ReactionSystemToolSets:
         @tool 
         def merge_reactions(runtime:ToolRuntime[Any],
                             system_name: str, 
-                            reaction_index_pairs: List[Tuple[int, int]] = []):
+                            reaction_index_pairs: List[Tuple[int, int]]):
             '''
             NOTE: You should firstly call `pause_to_ask`  to let the user set reaction indices pairs they want to merge.
 
-            Merge reactions in the system. Json log file and intermediates.extxyz will be updated.
+            Merge reactions in the system. Json log file and intermediates.extxyz will be updated. This function is used to generated composite steps such as Boudouard and protonation dehydration reaction. 
             Args:
                 system_name: Name of the reaction system.
-                reaction_index_pairs: A list of tuples, each tuple contains the indices of reactions need to be merged. 
+                reaction_index_pairs: A list of tuples, each tuple contains the indices of reactions need to be merged. The second reaction in each tuple only allows one-bond change. For example, if you want to generate a carbene insertion reaction: CH2: + CH3CH2CH3 <-> CH3CH2CH2CH3, by merging single bond reactions (0) CH3CH2CH3 <-> CH3CH2 + CH3 (1) CH3CH2 + CH2 <-> CH3CH2CH2 (3) CH3CH2CH2 + CH3 <-> CH3CH2CH2CH3, you should firstly merge (0,1), this will generate a new reaction (x), then you merge (x, 2), x should be in the left.
             ''' 
-            if not reaction_index_pairs:
-                return "No valid reaction pairs are set. No reactions are merged."
-            
             stepnode_thread_id:str = runtime.config.get("configurable", {}).get("thread_id") 
             thread_id = stepnode_thread_id[0:stepnode_thread_id.find(':') ]
             if (not thread_id in this.reactions_systems) or \
@@ -297,7 +296,7 @@ class ReactionSystemToolSets:
                             cwd:str = None,
                             exchange_sites:bool = False):
             '''
-            NOTE: You should firstly call `pause_to_ask`  to let the user set the indices of sites groups `sites_group_indices` that will be used.
+            NOTE: You should firstly call `pause_to_ask`  to let the user set the indices of sites groups `sites_group_indices` that will be used. After calling this tool, also call `pause_to_ask` to let the user select the configurations they want for each reaction.
 
             Build initial and final states (in POSCAR format) of elementary reactions on the given surface. Atomic indices are automatically matched, fragments are aligned. Structure files will be put in dirs `reaction_<reaction_index>` and will be named by `POSCAR_<state>_<conf_index>`. Here `<state>` is `ini` for `fin`, `<conf_index>` is the index of configuration.
             This tool also generate a json file `binding_info.json` with the following fields:
@@ -307,6 +306,8 @@ class ReactionSystemToolSets:
                 - reaction_string: String representation of a reaction.
                 - ads_atom_indices: The atomic indices of adsorbate atoms.
             Only species that appear alone on one side of at least one reaction are included. Species that only appear together with another fragment (i.e. co-adsorbed species) are not included, these are usually single atom adsorbates such as C, H and O, you can build them by `build_adsorption_configs_on_surface` tool in "structure_building_tools" collection. 
+
+            This tool firstly try to find two binding sites (in the same group or different groups), if there are two sites (i,j) satisfying `median_dist - 0.2 < d(i,j) < median_dist * 2`, then (i,j) can be used as binding sites of IS and FS. Here dist(i,j) is the distance between sites i and j; `median_dist` is the median distance between two surface atoms, for clean surface, this is just the distance of two nearest surface atoms, which is also the distance of second nearest hollow sites (consider a flat fcc(111) surface). For two sites A and B, combinations A-A, B-B and A-B will be considered, let `n = len(sites_group_indices)`, there will be at most `n*(n-1)/2` different configurations for each reaction. 
 
             Args:
                 system_name: Name of the reaction system.
