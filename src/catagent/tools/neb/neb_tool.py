@@ -43,7 +43,11 @@ def build_ini_fin_structures_on_surface(ini_fragments:List[str],
     '''
     NOTE: You should firstly call `pause_to_ask`  to let the user set the indices of sites groups that will be used.
 
-    Build IS and FS for NEB calculation. Automatically match atomic indices and align molecular fragments. Generate three files: `ini_states.extxyz` and `fin_states.extxyz` containing the initial and final configurations, `adsorbate_atomic_indices.dat` containing the atomic indices of adsorbate (this is useful when you want to fix slab atoms, `build_nebpath_on_surface` tool requires this file).
+    Build IS and FS for NEB calculation.  Directly pass the molecule structures to `ini_fragments` and `fin_fragments`, this tool will automatically match atomic indices and align molecular fragments. For example, to bind IS and FS of reaction "CO + OH <-> COOH", `ini_fragments = ["CO.xyz", "OH.xyz"]`, `fin_fragments=["COOH.xyz"]`; to bind "H2 <-> 2*H", `ini_fragments = ["H2.xyz"]`, `fin_fragments=['H.xyz', 'H.xyz']`. The number of atoms of each element must be the same in `ini_fragments` and `fin_fragments`.
+    
+    Generate three files: `ini_states.extxyz` and `fin_states.extxyz` containing the initial and final configurations, `adsorbate_atomic_indices.dat` containing the atomic indices of adsorbate (this is useful when you want to fix slab atoms, `build_nebpath_on_surface` tool requires this file).
+
+    This tool firstly try to find two binding sites (in the same group or different groups), if there are two sites (i,j) satisfying `median_dist - 0.2 < d(i,j) < median_dist * 2`, then (i,j) can be used as binding sites of IS and FS. Here dist(i,j) is the distance between sites i and j; `median_dist` is the median distance between two surface atoms, for clean surface, this is just the distance of two nearest surface atoms, which is also the distance of second nearest hollow sites (consider a flat fcc(111) surface). For two sites A and B, combinations A-A, B-B and A-B will be considered, let `n = len(sites_group_indices)`, there will be at most `n*(n-1)/2` different configurations for each reaction. 
 
     Use this tool if only a few NEB calculations are needed. If you want to calculate a chemical system, use reaction system tools to generate the reaction network and build IS, FS configurations.
 
@@ -142,7 +146,7 @@ def build_adsorption_configs_on_surface(surface:str,
                                         sites_group_indices:List[int],
                                         save_path:str) -> dict:
     '''
-    Bind a single adsorbate to the surface. Generate an `single_ads_configs.extxyz` file which contains all the configurations and an `adsorbate_atomic_indices.dat` containing the atomic indices of adsorbate. (Do not use this function to build NEB IS and FS, because it does not guarantee the correspondence of atom indices.)
+    Bind a single adsorbate to the surface. Generate an `single_ads_configs.extxyz` file which contains all the configurations and an `adsorbate_atomic_indices.dat` containing the atomic indices of adsorbate. This tool always bind the adsorbate on the first site in a site group.  Let `n = len(sites_group_indices)`, this tool exactly generate `n` different configurations, each one corresponding to a group. Do not use this function to build NEB IS and FS, because it does not guarantee the correspondence of atom indices. 
 
     Args:
         surface: Absolute path to the structure of surface.

@@ -237,7 +237,7 @@ IS = read("POSCAR_IS")
 FS = read("POSCAR_FS")
 d_vec, _ = find_mic(IS.get_positions() - FS.get_positions(), IS.get_cell(), True)
 d = np.linalg.norm(d_vec)
-spacing_large = 0.6
+spacing_large = 0.5
 n = int(d/spacing_large) - 1
 
 images = [IS.copy()]
@@ -270,7 +270,7 @@ new_IS = relaxed_images[i-1]
 TS = relaxed_images[i]
 new_FS = relaxed_images[i+1]
 
-# make neb interpolation with smaller spacing, e.g. 0.3~0.4
+# make neb interpolation with smaller spacing, e.g. 0.2~0.3
 images_IS_TS = # between new_IS and TS
 images_TS_FS = # between TS and new_FS
 # omit the repeated TS point
@@ -340,10 +340,13 @@ Below are some methods you can follow to retry a failed NEB.
     --image_indices "2,3,4"
     ```
     This will generate an extxyz file, containing the new NEB path, run NEB on this shorter path.
-    
-2. **Adjust the IS or FS structure**. Take NEB of reaction "CH <-> C + H" as an example. In the standard FS structure, C and H should be in the relative position of their second nearest neighbors. If they are in the first nearest neighbor, they will be combined during relaxation, while if they are more far apart, there will be extra diffusion barriers and local minimums in the NEB path, these will cause NEB path distortion and make NEB fail. And this is the second (and most tedious solution), adjust the IS and FS structure to make the distance between IS and FS shorter.
-3. **Use Dimer**: Sometimes NEB cannot converge because the images are constrained by the spring force. In this case, we should use dimer method by using the result of NEB as starting point. Dimer is sensitive to the initial guess of TS structure and eigen mode, these two inputs should be selected carefully.
-4. **Scan the PES**: We can also use the brute-force PES scanning method. For example, to get the TS of reaction N2 → N + N, we can run restricted structure relaxations in which N-N bond is fixed with different lengths. Suppose we run 5 calculations, with N-N bond lengths `[1.0, 2.0, 3.0, 4.0, 5.0]`, and 3.0 is at the highest point. Then we can use 2.0 as IS, 3.0 as TS, 4.0 and FS, make NEB interpolation between them and run NEB.
+
+2. **Use Dimer**: Sometimes NEB cannot converge because the images are constrained by the spring force. In this case, we should use dimer method by using the result of NEB as starting point. Dimer is sensitive to the initial guess of TS structure and eigen mode, these two inputs should be selected carefully.
+3. **Scan the PES**: We can also use the brute-force PES scanning method. For example, to get the TS of reaction N2 → N + N, we can run restricted structure relaxations in which N-N bond is fixed with different lengths. Suppose we run 5 calculations, with N-N bond lengths `[1.0, 2.0, 3.0, 4.0, 5.0]`, and 3.0 is at the highest point. Then we can use 2.0 as IS, 3.0 as TS, 4.0 and FS, make NEB interpolation between them and run NEB.
+4. **Adjust the IS or FS structure**. This is the most tedious method, but it usually fundamentally solves the problem. NEB calculation also has the characteristics of garbage in and garbage out, if IS and FS are ill-conditioned, the TS searching task will also fail regardless what trick you use. Unlucky, there is no quantitative standard to follow to adjust an IS/FS pair, only several empirical guidelines:
+    - **Extra diffusions make NEB harder to converge**: For a simple bond breaking reaction A + B <-> AB, in IS, A and B should be in the relative position of their second nearest neighbors. If they are more far away, NEB path will include extra diffusion barriers, which makes it hard to converge. In this case, we need to move A and B more closer. 
+    - **Periodic image interaction usually corrupts NEB calculation**. Take reaction A + B <-> AB as an example, if A has the same distances between B and B in the periodic image, then NEB is usually hard to converge. In this case, we should move the lighter fragment, say B, more closer to A, to shorten the distance between A and B in the same cell. 
+    - **The rotation of adsorbate distorts the NEB path**. This usually happens on rough surfaces, such as the staircase of 211 surface and surfaces with defect and bulge. The adsorbate will be caught separately by adsorption sites. Still taking A + B <-> AB as an example, binding separately on distant sites will include extra diffusion barriers and the fragments A, B and AB may be not aligned anymore. In this case, we need to manually move or rotate the fragments, to make the distance between IS and FS smaller.
 
 ## How to deal with an invalid TS 
 A correct TS has one and only one imaginary vibration mode, corresponding the unstable mode along reaction coordinate. Below are some methods you can try to fix an invalid TS.

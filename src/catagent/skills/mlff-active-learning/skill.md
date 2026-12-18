@@ -14,7 +14,7 @@ metadata:
 Finetuing is a fast method to get accurate MLFF from a pre-trained model. This skill explains how to iteratively finetune a MLFF, especially the application on catalysis computation.  The basic workflow is a sampling & DFT labelling → finetuning MLFF → sampling & DFT labelling loop.
 
 ## Workflow in catalysis computation
-
+Both IS/FS and NEB active learning loop are long, suggest separating the loop into steps: initial finetuing → second turn → third turn ...
 ### 1. Relax all the IS and FS structures by MLFF
 The sampling and relaxation of initial and final states (IS and FS) are more simple and relaxation of IS and FS is the prerequisite of NEB interpolation. We need to do this first.
 #### 1.1 Get initial dataset for finetuing (IS and FS)
@@ -50,6 +50,24 @@ When run structure relaxation and NEB, one of the reason of failure is adsorbate
 
 Perturb all the IS and FS pairs and generate single point vasp inputs for them. Check the INCAR, KPOINTS and POTCAR for each job.
 ```bash
+# Firstly deduplicate structures
+python3 structure_deduplicate.py --input_path ./ \
+   --type poscar \
+   --json out.json
+
+discarded=`python3 << 'EOF'
+import json
+f = open('out.json', mode='r')
+obj = json.load(f)
+discarded = obj['discarded']
+for item in discarded:
+   print(item)
+EOF`
+
+for f in discarded
+  d=`dirname ${f}`
+  rm -f -r ${d} # Delete the dir of redundant POSCAR
+
 for d in sp_*
 do
     # MAGMOM, LDAUU and LDAUJ are related the POSCAR, if 
@@ -185,6 +203,10 @@ atoms_list = read('frames.extxyz')
 for i, item in enumerate(atoms_list):
   write(f"POSCAR_{i}", item)
 EOF
+
+# Delete redundant POSCARs
+python3 structure_deduplicate.py # ...
+
 for p in POSCAR_*
 do
 # mkdir ....
@@ -304,7 +326,7 @@ done
 ``` 
 Label the extracted structures by DFT.
 
-For failed NEB, we can retry it by re-interpolation, dimer or PES scanning method. See ts-search skill. **The priority is re-interpolation > dimer > scan PES plus NEB**.
+For failed NEB, we can retry it by re-interpolation or dimer method. See ts-search skill. The priority is re-interpolation > dimer.
 ```bash
 # Get recommended TS
 python3 neb_reinterpolation_todim.py \
@@ -340,24 +362,34 @@ python3 run_ase_neb_with_dpa.py \
     --save_name dimer_rerun \
     dimer --ts POSCAR_rerun_todim \
     --mode MODECAR_rerun_todim
+```
+#### 2.5 Repeat 2,3,4. 
+Collect all the IS, FS and NEB datasets ('dataset*_IS_FS.hdf5', 'dataset*_NEB.hdf5') and finetune MLFF again, until all the NEB converge or we reach the max number of iterations.
 
+### Last two remedies for failed TS calculation and invalid TS
+
+#### 1. PES scanning
+PES scanning is the most effective method to find TS, because it explicitly requires the bond forming or breaking, **but the prerequisite is that MLFF is accurate enough**. After several turns finetuing, our MLFF usually satisfy this prerequisite well. If both NEB, re-interpolation and dimer fails, or the TS is invalid (frequency analysis shows there is no imaginary frequency or the vibration mode does not correspond to reaction coordinate). Run PES scanning by `run_ase_neb_with_dpa.py`:
+```bash
 # Scan the PES, find a candidate TS structure, then run NEB
 # Similar with re-interpolation method. You should provide a
 # --bond arg to set which bond will break or form in the reaction
 python3 run_ase_neb_with_dpa.py \
     --pt frozen.pt2 --fmax 0.08 --nstep 300 --save_name scan_pes \
     scan_neb --scan_ini POSCAR_ini --scan_fin POSCAR_fin --bond "10,12"
+
+# You can also pass an NEB path, the interpolation can be dense
+# because MLFF is very fast
+python3 neb_make.py --ini POSCAR_ini --fin POSCAR_fin --spacing 0.4 --exyxyz path.extxyz
+python3 run_ase_neb_with_dpa.py \
+    --pt frozen.pt2 --fmax 0.08 --nstep 300 --save_name scan_pes \
+    scan_neb --scan_path path.extxyz --bond "10,12"
 ```
-NOTE: PES scanning is our last remedial method if both re-interpolation and dimer fails. If you use `--scan_path` option, to save computational cost, generate the path by large spacing.
-```python
-python3 neb_make.py --ini POSCAR_ini_relaxed --fin POSCAR_fin_relaxed --spacing 0.75 --exyxyz neb_path.extxyz
-```
-
-#### 2.5 Repeat 2,3,4. 
-Collect all the IS, FS and NEB datasets ('dataset*_IS_FS.hdf5', 'dataset*_NEB.hdf5') and finetune MLFF again, until all the NEB converge or we reach the max number of iterations.
+#### 2. Adjust the structure of IS and FS
+See the corresponding content in "ts-search" skill.
 
 
-### How to decrease the computation load
+### How to decrease the computational workload
 Even though we accelerate the calculation with MLFF, the DFT labelling might be heavy for complex surface. For a step surface, there may be more than 5 different kinds of sites,  then for the co-adsorption of CO+O, there will be 10+ possibilities. However, these configs are not essentially different, when building the initial dataset, we can just select a part of them, e.g. 5 of 10. After we get the finetuned MLFF, run structure relaxation and NEB on all the configurations. The remaining procedure is the same sampling → finetuing → run relaxation and NEB loop.
 ```python
 from pathlib import Path
@@ -563,6 +595,7 @@ Below are the related scripts in `scripts` dir. Run these scripts without parame
 | ---- | ---- |
 |check_traj.py| Check the trajectory of structure relaxation and NEB. |
 |extract_frames.py| Extract structures from ase traj file.|
+|structure_deduplicate.py| Deduplicate structures in POSCAR and extxyz format.|
 |gather_dft_results.py| Collect the converged (`abs(dE) < EDIFF`), deduplicated structures from OUTCARs into an extxyz file|
 |rattle_configs.py|Perturb the structures to enlarge the configuration space; optionally push apart overlapping atoms with `--min_dist_delta`. |
 |run_ase_neb_with_dpa.py| Run structure relaxation (cell is fixed), NEB, dimer and PES scan with DPA force field|

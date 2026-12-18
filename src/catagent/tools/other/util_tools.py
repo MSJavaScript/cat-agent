@@ -198,7 +198,7 @@ def _file_policy_error(
 async def execute_shell(runtime:ToolRuntime[Any], 
                         command: str,  
                         cwd:str, 
-                        timeout:float = None) -> dict:
+                        timeout:float = 600) -> dict:
     """
     Execute a shell command. Tips: Use `cat`, `head`, `grep`, `sed`, `awk` or `echo` etc. to quickly read or edit files. 
     Args:

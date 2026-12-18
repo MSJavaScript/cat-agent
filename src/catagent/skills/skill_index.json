@@ -2,99 +2,103 @@
     {
         "name": "dpa4",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/dpa4/skill.md",
-        "summary": "This skill documents how to finetune the DPA4 machine-learning force field (deepmd-kit 3.1.2, pretrained checkpoint DPA4-Neo-OMat24-v20260805.pt) and how to deploy the resulting frozen model in ASE and LAMMPS. It covers the dp workflow: converting extxyz datasets to HDF5, generating a version-matched input.json, finetuning from a *.pt checkpoint, freezing to *.pt2, and testing/evaluating with *.e.out/*.f.out/*.v.out and RMSE logs. It also explains choosing training_natoms to keep 50-75 steps per epoch, using DPCalculator for ASE NEB, and pair_style deepmd in LAMMPS (including the required atom_modify map yes and multi-GPU MPI launch).",
+        "summary": "This skill covers finetuning and deploying the DPA4 deepmd-kit machine-learning force field (implemented in deepmd-kit 3.1.2, checkpoint DPA4-Neo-OMat24-v20260805.pt, NVIDIA 4090 or better). It describes the `dp` input/output file set (*.hdf5 datasets, *.json input, *.pt checkpoints, *.pt2 frozen models, lcurve.out and *.out evaluation files) and the three-step workflow: `dp --pt train --finetune`, `dp --pt freeze`, and `dp --pt test`. It also explains tuning `training_natoms` so each epoch has 50-75 steps, and how to run the frozen *.pt2 model in ASE (e.g. NEB with DPCalculator) and in LAMMPS (`pair_style deepmd`, requiring `atom_modify map yes`, plus multi-GPU MPI usage).",
         "references": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/dpa4/references/job_submission.md",
-                "purpose": "Job submission file template intended for use on StepNode."
+                "purpose": "Job submission file template for running DPA4 trainings, only for StepNode."
             }
         ],
         "scripts": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/dpa4/scripts/extxyz_to_hdf5.py",
-                "purpose": "Converts an *.extxyz structure file into the HDF5 dataset format required by dp (usage: python3 extxyz_to_hdf5.py <path_to_extxyz> <path_to_hdf5>)."
+                "purpose": "Converts an *.extxyz structure file into the HDF5 dataset format required by `dp` (usage: python3 extxyz_to_hdf5.py <path_to_extxyz> <path_to_hdf5>)."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/dpa4/scripts/get_input_json.py",
-                "purpose": "Generates the input.json file for dp finetuning/training, setting model architecture and training parameters (e.g. --training_data_path, --training_natoms); only compatible with checkpoint version DPA4-Neo-OMat24-v20260805.pt."
+                "purpose": "Generates the input.json for `dp` finetuning/training, including dataset paths, epochs and training_natoms; only compatible with the DPA4-Neo-OMat24-v20260805.pt checkpoint."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/dpa4/scripts/mean_natoms.py",
-                "purpose": "Prints the mean number of atoms per structure and the total number of structures in an HDF5 dataset, used to compute training_natoms and steps per epoch (usage: python3 mean_natoms.py --hdf5 data.hdf5)."
+                "purpose": "Prints the mean number of atoms per structure and the total number of structures in an HDF5 dataset, used to choose training_natoms so that steps per epoch fall in [50, 75]."
             }
         ]
     },
     {
         "name": "mlff-active-learning",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/skill.md",
-        "summary": "This skill describes an active-learning workflow for finetuning a pre-trained machine-learning force field (MLFF, e.g. DPA) to high accuracy by iterating sampling, DFT labeling, and finetuning. For catalysis, it relaxes IS/FS structures with the MLFF, checks trajectories and failure modes (detaching, dissociation, coupling), extracts problematic frames for DFT labeling, and refinetunes from scratch until relaxation converges; it then builds an NEB dataset, runs MLFF NEB, detects path distortion, and retries via re-interpolation, dimer, or PES scanning as needed. A simpler workflow covers bulk/general systems for MD and EOS: rattle supercells, sample with MD, label by DFT, finetune, and iterate to target accuracy. It emphasizes always finetuning from scratch with all datasets, checking VASP inputs, using report.md/state.md for reaction and job tracking, and reducing DFT cost by selecting a subset of similar configurations.",
+        "summary": "This skill describes an iterative active-learning workflow for finetuning a high-precision machine-learning force field (MLFF), particularly for catalysis, by cycling through MLFF-driven sampling, DFT labelling, and finetuning from scratch. It covers initial IS/FS dataset construction, rattle-based configurational sampling, DPA finetuning and validation, MLFF structure relaxation, NEB/dimer/PES-scan calculations, trajectory diagnostics, frame extraction, and dataset expansion for failed or distorted calculations. It also provides a simpler workflow for bulk systems involving MD sampling, DFT labelling, and iterative finetuning, plus EOS/stress-sensitive sampling guidance. Finally, it recommends descriptive reaction naming and maintaining `report.md`/`state.md` records to track passed, failed, and remaining calculations.",
         "references": [],
         "scripts": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/check_traj.py",
-                "purpose": "Check structure-relaxation or NEB trajectories for adsorbate detaching, bond connection changes, or NEB path distortion, and report abnormal frames in JSON."
+                "purpose": "Checks relaxation or NEB trajectories for adsorbate detachment, connectivity changes, and NEB path distortion, optionally writing a JSON diagnostic report."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/extract_frames.py",
-                "purpose": "Extract selected structures from ASE trajectory files, including NEB images, for DFT single-point labeling."
+                "purpose": "Extracts selected structures from ASE trajectory files, including NEB image handling, for subsequent DFT labelling and dataset expansion."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/gather_dft_results.py",
-                "purpose": "Collect converged and deduplicated structures from OUTCARs into an extxyz file, with configurable frame selection and deduplication."
+                "purpose": "Collects converged and deduplicated ionic steps from OUTCARs into an extxyz dataset with consistent element ordering."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/rattle_configs.py",
-                "purpose": "Perturb atomic positions and optionally cell volume to enlarge the configuration space, with optional adsorbate lifting and overlap removal."
+                "purpose": "Perturbs atomic positions and optionally cell volume/shape to broaden configuration coverage, with options to lift adsorbates and resolve close contacts."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/run_ase_md_with_dpa.py",
-                "purpose": "Run NPT/NVT molecular dynamics and optionally variable-cell or constant-volume relaxation using a DPA MLFF."
+                "purpose": "Runs NVT/NPT molecular dynamics and cell-relaxable structure optimization with a DPA MLFF."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/run_ase_neb_with_dpa.py",
-                "purpose": "Run fixed-cell structure relaxation, NEB, dimer, or PES-scan calculations with a DPA force field and save results and state JSON files."
+                "purpose": "Runs fixed-cell structure relaxation, NEB, dimer, and PES-scan calculations with a DPA MLFF, writing result structures, trajectories, and job-state JSON files."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/sort_elements.py",
-                "purpose": "Sort atoms in a POSCAR by element, which is needed after operations such as ASE repeat()."
+                "purpose": "Sorts elements in a POSCAR consistently, particularly after operations such as ASE supercell repetition."
+            },
+            {
+                "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/mlff-active-learning/scripts/structure_deduplicate.py",
+                "purpose": "Deduplicates POSCAR or extxyz structures and reports discarded duplicate files/paths."
             }
         ]
     },
     {
         "name": "stepnode-tools",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/stepnode-tools/skill.md",
-        "summary": "Explains how to use StepNode subagent tool collections, which must be discovered via `get_tool_collection_infos` and activated via `load_tool_collection`, with Human-In-The-Loop tools requiring `pause_to_ask` before arguments are supplied. The `structure_building_tools` collection covers surface adsorption-site detection (`get_surface_sites`), NEB path construction (`build_nebpath_on_surface`), and HITL builders for IS/FS pairs and single adsorbates. The `reaction_system_tools` collection creates, generates, renders, edits (merge/delete), dumps/loads, and surface-binds reaction networks, following a workflow: make xyz structures and slab, `create_reaction_system`, `generate_elementary_steps`, `render` and let the user inspect/accept, edit and re-render, then `dump`, `bind_to_surface`, and `delete_reaction_system`. Structures are not precisely placed on chosen sites: tools align IS/FS fragments with virtual spring/LJ potentials and rigid-body relaxation under a virtual PES.",
+        "summary": "Documents the tool collections of the StepNode subagent for surface structure building and reaction network generation. Tools are discovered via `get_tool_collection_infos`/`load_tool_collection`, and Human-In-The-Loop tools must be preceded by `pause_to_ask`. The \"structure_building_tools\" collection finds hollow adsorption sites, builds NEB paths from IS/FS, and attaches single or paired adsorbates to surfaces. The \"reaction_system_tools\" collection creates, generates (with atom-count constraints), renders, edits (delete/merge), dumps/loads, and surface-binds reaction networks, following a 6-step workflow illustrated with CH4+CO2<->2CO+2H2. Structures are placed by rigid-body relaxation under a virtual potential (matching springs + repulsive springs + LJ wall), so binding sites are approximate and the resulting IS/FS need relaxation; the periodic-cell IS-FS distance should be measured with `dist.py` from the ts-search skill.",
         "references": [],
         "scripts": []
     },
     {
         "name": "structure-building",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/structure-building/skill.md",
-        "summary": "This skill guides building atomic structures (molecules, bulks, slabs) with ase and pymatgen for catalysis/DFT workflow setup. It states three core rules: atoms must not crowd together (sum of covalent radii as distance reference), molecules should not dissociate in vacuum (only on catalyst sites), and for NEB tasks atomic indices must match and fragment orientations align to avoid distorted, non-convergent paths. It emphasizes structure building is a progressive, non-oneshot process that should be coupled with cheap DFT/MLFF relaxation and human-in-the-loop revision, illustrated by NH3<->NH2+H on Fe(111) and the acidic Volmer reaction on Pt(111) with a water/proton-transfer network. It also covers format conversion (read/write, Structure.from_file), bulk construction with ase.build.bulk, MP API queries, and slab construction with ase fcc111-style builders (vacuum applied on both sides).",
+        "summary": "Guidance for building simple molecular, bulk, and slab structures with ASE, pymatgen, and rdkit, following three rules: atoms must not crowd (sum of covalent radii as distance reference), molecules should not dissociate in vacuum, and NEB IS/FS pairs must have matched atomic indices and aligned fragment orientations. It emphasizes that structure building is iterative, not one-shot, and should be combined with DFT/MLFF relaxation\u2014e.g. for NH3<->NH2+H on rugged Fe(111), place adsorbates roughly, relax, then adjust sites to shorten the IS\u2013FS distance; for the acidic Volmer reaction on Pt(111), first build a plain, non-overlapping water monolayer on a large (>=4x4) slab, relax with cheap DFT settings, then pick a proton-transfer H2O chain to construct the FS. It also covers format conversion between ASE/pymatgen readers (OUTCAR, POSCAR, cif, extxyz, slicing via `index`), building bulk cells with `ase.build.bulk`, querying Materials Project via MPRester, building slabs with `fcc111`-style builders (noting `vacuum` applies to both sides), and using the bundled CLI scripts for molecules, slabs, and cell conversions.",
         "references": [],
         "scripts": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/structure-building/scripts/build_molecule.py",
-                "purpose": "Build a molecule from a chemical formula, a SMILES string (optionally with --addH), or a molecular graph specified by vertexes and edges; outputs to a chosen file format (e.g. POSCAR, xyz)."
+                "purpose": "Build a molecule from a chemical formula, a SMILES string (with optional --addH), or an explicit molecular graph (--vertexes/--edges), writing to a structure file such as POSCAR or xyz."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/structure-building/scripts/build_slab.py",
-                "purpose": "Build a surface/slab structure, either simple slabs via ase (fcc100/110/111/211, bcc100/110/111, hcp0001, hcp10m10) with size, vacuum-per-side and number of fixed layers, or complex slabs from an existing bulk with pymatgen by Miller index, in-plane size, c size and fixed-region thickness."
+                "purpose": "Build a surface/slab, either simple slabs via ASE (fcc100/110/111/211, bcc100/110/111, hcp0001/hcp10m10, with size, per-side vacuum, and number of fixed layers) or complex slabs from a bulk structure via pymatgen using Miller indices plus ab/c/fixed-region thicknesses."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/structure-building/scripts/conv_prim.py",
-                "purpose": "Convert between conventional cell and primitive cell representations of a structure (--conv to primitive, --prim to conventional) using ase/pymatgen."
+                "purpose": "Convert a structure between conventional cell and primitive cell representations (--conv for conventional->primitive, --prim for primitive->conventional)."
             }
         ]
     },
     {
         "name": "ts-search",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/skill.md",
-        "summary": "This skill gives step-by-step instructions for locating transition states (first-order saddle points) on the potential energy surface with VASP (compiled with VTST) and ASE. It covers the NEB workflow (matching IS/FS indices, relaxing endpoints, interpolating an initial path, and choosing VASP optimizers such as IOPT=7/FIRE, IOPT=1/LBFGS, IBRION=1/RMM-DIIS, or ASE NEB with improvedtangent plus FIRE preconvergence), including practical image-count/spacing guidance. The Dimer method is described as a lower-cost auxiliary approach whose TS guess and MODECAR usually come from NEB results, with VASP IOPT=2 and ASE MinModeAtoms settings. It also explains brute-force PES scanning with constrained bond lengths, and frequency analysis (IBRION=5, POTIM=0.015, NFREE=2) to obtain modes, validate the single imaginary mode, and compute vibrational free energies. Troubleshooting sections address failed NEB (re-interpolation, adjusting IS/FS, dimer, PES scan) and invalid TS (multiple, zero, or non-reactive imaginary modes).",
+        "summary": "This skill explains how to locate transition states (first-order saddle points, verified by exactly one imaginary frequency) on a potential energy surface using VASP (with VTST) and ASE/MLFF. It covers the NEB workflow (matching IS/FS indices, relaxing both endpoints, interpolating a path with ~0.5 \u00c5 image spacing and no more than ~8 images for VASP, then climbing-image NEB with FIRE/LBFGS/RMM-DIIS for VASP or `ASE NEB(k=0.1, method='improvedtangent')` + FIRE/MDMin with an optional preconvergence stage), including the required INCAR tags. It describes Dimer refinement using TS/MODECAR inputs generated from NEB results, plus a brute-force PES scanning approach with FixBondLength constrained relaxations for simple bond-breaking/forming reactions. Frequency analysis is covered for validation: fixing slab atoms, IBRION=5/POTIM=0.015/NFREE=2, extracting modes and computing vibrational free energy, with isotope support. It also provides troubleshooting guidance for failed NEB runs (re-interpolation, Dimer, PES scanning, adjusting IS/FS to avoid extra diffusion, periodic-image interactions and adsorbate rotation) and for invalid TSs (multiple or no imaginary modes, non-reactive imaginary mode).",
         "references": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/references/job_submission.md",
-                "purpose": "Template file for submitting jobs, intended for use with StepNode only."
+                "purpose": "File template for job submission, only for StepNode."
             }
         ],
         "scripts": [
@@ -104,48 +108,48 @@
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/scripts/fix_slab_atoms.py",
-                "purpose": "Fix the slab atoms of a structure (via --in/--out and --relax_ind) so that only adsorbate atoms relax during frequency analysis."
+                "purpose": "Fix the slab atoms (by relaxing only specified adsorbate indices via --relax_ind) to prepare a POSCAR for frequency analysis."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/scripts/get_virb_free_energy.py",
-                "purpose": "Calculate vibrational free energy from the OUTCAR of a frequency calculation at a given temperature, with optional --isotope mass overrides."
+                "purpose": "Calculate the vibrational free energy from the OUTCAR of a frequency analysis at a given temperature, with optional isotope masses."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/scripts/get_virb_mode.py",
-                "purpose": "Print the wavenumbers/frequencies of vibrational modes from OUTCAR and extract a specific mode into a mode_i file (default: highest-energy imaginary mode) for use as MODECAR in Dimer."
+                "purpose": "Print the wavenumbers of vibrational modes from OUTCAR and extract a specific mode into a mode_i / MODECAR file (default: highest-energy imaginary mode)."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/scripts/neb_make.py",
-                "purpose": "Interpolate between relaxed IS and FS structures to generate an initial NEB path (0x dirs for VASP, or an extxyz file), controlled by --nimages or --spacing."
+                "purpose": "Interpolate between relaxed IS and FS POSCARs to generate an initial NEB path (0x dirs or an extxyz file) using --nimages or --spacing."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/ts-search/scripts/neb_reinterpolation_todim.py",
-                "purpose": "Inspect a NEB path for distortion and recommend a candidate TS image (RC jumps, perpendicular forces, scoring); re-interpolate a shorter path from newly selected IS/TS/FS images; and convert NEB results (VASP dirs or ASE traj) into Dimer inputs POSCAR_<name> and MODECAR_<name>."
+                "purpose": "Inspect an NEB path for distortion and recommend a candidate TS, re-interpolate a new shorter path from selected IS/TS/FS images, and convert NEB results (VASP dir or ASE traj) into Dimer inputs POSCAR_<name> and MODECAR_<name>."
             }
         ]
     },
     {
         "name": "vasp",
         "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/vasp/skill.md",
-        "summary": "Provides general knowledge for running VASP calculations, covering the four basic input files (INCAR, POSCAR, KPOINTS, POTCAR) with recommended parameter settings. INCAR guidance includes precision (ENCUT=400, PREC=Normal, EDIFF=1e-5), algorithms (ALGO=Fast/Conjugate), geometry optimization (IBRION, ISIF, POTIM, NSW), smearing (ISMEAR/SIGMA), and spin polarization/DFT+U/vdW warnings that require asking the user for confirmation. KPOINTS guidance explains k-point density scaling with cell size, vacuum direction rules, and the KSPACING alternative. POTCAR guidance shows how to pick recommended potentials and concatenate them in POSCAR order. Practical tips stress minimal tag usage, consistency across a study, pausing for user input file review, and convergence tricks such as staged low-precision runs or restarting from CONTCAR.",
+        "summary": "General knowledge of VASP usage for catalytic/materials calculations, covering the four basic input files (INCAR, POSCAR, KPOINTS, POTCAR). Provides recommended INCAR settings (ENCUT, PREC, ALGO, EDIFF, smearing, IBRION/ISIF, LREAL, LWAVE/LCHARG, GGA=RP) plus guidance on precision, electronic/ionic algorithms, smearing choices, and when to ask the user about ISPIN/LDAU/IVDW. Explains k-point selection rules (inverse scaling with lattice length, gamma-only for molecules, (3,3,1)/(4,4,1) for 4x4 slabs, KSPACING for bulk/MLFF datasets) and POTCAR generation/ordering. Includes practical tips such as pausing for user confirmation of inputs, minimizing tags, keeping tags consistent within a study, and using stepwise low-precision pre-convergence to help difficult calculations converge.",
         "references": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/vasp/references/job_submission.md",
-                "purpose": "Template for VASP job submission files, intended only for StepNode."
+                "purpose": "File template for job submission, only for StepNode."
             }
         ],
         "scripts": [
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/vasp/scripts/check_poscar_potcar.py",
-                "purpose": "Validates that the element order and element groups of a POSCAR match the corresponding POTCAR, printing 'Validation pass' or diagnostic messages describing the inconsistency."
+                "purpose": "Validates that a POSCAR and POTCAR are consistent (element order and number of element groups); prints 'Validation pass' or diagnostic messages."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/vasp/scripts/generate_kpoints.py",
-                "purpose": "Generates KPOINTS files for normal calculations and band structure calculations."
+                "purpose": "Generates a KPOINTS file for normal SCF/relaxation calculations or for band structure calculations."
             },
             {
                 "path": "/mnt/t/programming/myagents/cat-agent-dev/src/catagent/skills/vasp/scripts/recommend_potcar.py",
-                "purpose": "Prints the recommended POTCAR names for a given list of elements (e.g., via -e \"Na, K, Rh\"), used to assemble a POTCAR."
+                "purpose": "Prints the recommended POTCAR names for the given elements (e.g. -e \"Na, K, Rh, Cd, Ga, Fe\"), used to copy and concatenate the correct POTCARs."
             }
         ]
     }

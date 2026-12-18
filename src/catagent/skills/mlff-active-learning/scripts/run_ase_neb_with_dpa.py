@@ -601,11 +601,11 @@ elif args.task == 'scan_neb':
     atoms_pair = (int(a), int(b))
     if scan_path:
         images = read(scan_path, index=":")
-        run_pes_scan_plus_neb(pt_file, save_name, atoms_pair, None, None, 0.75, images, args.fmax, args.nsteps)
+        run_pes_scan_plus_neb(pt_file, save_name, atoms_pair, None, None, 0.5, images, args.fmax, args.nsteps)
     else:
         if scan_ini is None or scan_fin is None:
             print("Error: Must set initial and final states structures if you don't provide a NEB path.")
             exit(0)
         atoms_ini = read(scan_ini)
         atoms_fin = read(scan_fin)
-        run_pes_scan_plus_neb(pt_file, save_name, atoms_pair, atoms_ini, atoms_fin, 0.75, None, args.fmax, args.nsteps)
+        run_pes_scan_plus_neb(pt_file, save_name, atoms_pair, atoms_ini, atoms_fin, 0.5, None, args.fmax, args.nsteps)

@@ -36,7 +36,7 @@ def set_step_status(runtime:ToolRuntime[Any],
     Set the status of a step. Orchestrator shouldn't set the status of a step to be "running" by itself, router will do this. 
     Args:
         step_id: Unique id of the step.
-        status: Step status. Set a step to "deleted" to delete a step. 
+        status: Step status. To delete a step, set the status to be "deleted" or "failed" and set the preparation_done flag to be True.
     '''
     steps = runtime.state["steps"]
     if not step_id in steps:
@@ -90,7 +90,7 @@ def set_step_workdir(runtime:ToolRuntime[Any], step_id:str, workdir:str):
 @tool 
 def set_step_preparation_done(runtime:ToolRuntime[Any], step_id:str, flag:bool):
     '''
-    Set the `preparation_done` flag of a step. ONLY for preparation phase, before call this tool, please call `get_current_phase` to confirm the agent working phase. 
+    Set the `preparation_done` flag of a step. ONLY for preparation phase, before call this tool, please call `get_current_phase` to confirm the agent working phasen (A special case, when you want to delete a pending step, you set its status to be "deleted" and set `preparation_done = True`.). 
     Args:
         step_id: Unique id of the step.
         flag: If the preparation is done.

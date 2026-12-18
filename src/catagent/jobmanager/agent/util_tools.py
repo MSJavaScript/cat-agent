@@ -73,7 +73,7 @@ _SAFE_DEVICE_PATHS = {
 async def execute_shell(runtime:ToolRuntime[JobManagerAgentContext],
                         command: str, 
                         cwd: str, 
-                        timeout:float = None) -> dict:
+                        timeout:float = 600) -> dict:
     """
     Execute a shell command. Tips: Use `cat`, `head`, `grep`, `sed`, `awk` or `echo` etc. to quickly read or edit files. 
     Args:

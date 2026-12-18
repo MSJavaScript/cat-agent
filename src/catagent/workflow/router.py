@@ -505,7 +505,7 @@ def write_readme(workdir_path:str,
     with open(readme_path, mode="w") as f:
         f.write(f"# readme: {step.step_id}\n\n")
 
-        msg = "Maintain a report.md during execution. When the run completes, add a Summary section in report.md."
+        msg = "Maintain a report.md during execution. Update the file timely to avoid forgetting. When the run completes, add a Summary section in report.md."
         f.write("## Content\n")
         f.write(f"{step.content}\n{msg}\n\n")
 
